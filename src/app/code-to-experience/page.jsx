@@ -4,13 +4,13 @@ export const metadata = {
   title: "From Code to Experience | Prathmesh Pawar",
   description:
     "An interactive, scroll-driven software engineering journey from a developer's laptop to backend systems, data, and the final interface.",
-  // Preview route: kept out of search indexes until it is approved as the homepage (see docs/DEPLOYMENT_GUIDE.md).
-  robots: { index: false, follow: false },
-  alternates: { canonical: "/code-to-experience" },
+  // Alias of the homepage: still works for shared links, but only "/" is indexed.
+  robots: { index: false, follow: true },
+  alternates: { canonical: "/" },
   openGraph: {
     title: "From Code to Experience | Prathmesh Pawar",
     description: "Follow one line of C# from a developer's laptop through Git, CI, deployment, ASP.NET Core and SQL Server to a real interface.",
-    url: "/code-to-experience",
+    url: "/",
     type: "website",
   },
 };

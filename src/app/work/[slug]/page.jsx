@@ -9,7 +9,7 @@ export async function generateMetadata({params}){
 export default async function Page({params}){
   const {slug}=await params;const item=caseStudies[slug];if(!item)notFound();
   return <main className="study-page shell">
-    <Link className="text-link" href="/#projects">← Back to selected work</Link>
+    <Link className="text-link" href="/#work">← Back to selected work</Link>
     <header><p className="eyebrow">{item.category}</p><h1>{item.title}</h1><p className="study-intro">{item.introduction}</p><ul className="tags">{item.stack.map(s=><li key={s}>{s}</li>)}</ul>
       <div className="project-links">{item.links.map(link=>link.url.startsWith('/')?<Link key={link.url} className="text-link" href={link.url}>{link.label} ↗</Link>:<a key={link.url} className="text-link" href={link.url} target="_blank" rel="noopener noreferrer">{link.label} ↗</a>)}</div>
     </header>

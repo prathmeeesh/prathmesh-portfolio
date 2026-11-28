@@ -11,6 +11,9 @@ test('3D engineering world is isolated from the portfolio homepage', async ({ pa
 test('moving through the 3D world updates the story and supports rewind', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/engineering-world');
+  // SSR starts with the reduced-motion storyboard. Wait for the existing client
+  // canvas before measuring/scrolling the differently sized interactive section.
+  await expect(page.locator('#journey canvas')).toBeVisible();
   await page.locator('#journey').scrollIntoViewIfNeeded();
   await page.getByRole('button',{name:'Jump to 05 / USER INTERACTION'}).click();
   await expect(page.getByText(/A person interacts with the interface/i)).toBeVisible();

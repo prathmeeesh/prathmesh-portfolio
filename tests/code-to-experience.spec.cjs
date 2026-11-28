@@ -1,7 +1,8 @@
 const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 
-const ROUTE = "/code-to-experience";
+// Exercise the actual release target; the shared alias has its own explicit contract below.
+const ROUTE = "/";
 
 // Scrolls to a chapter-progress value (0 = hero top, 1 = source top, …) using real section anchors.
 async function scrollToProgress(page, t) {
@@ -518,4 +519,108 @@ test("a malformed URL fragment does not break the page", async ({ page }) => {
   await scrollToProgress(page, 1.2);
   expect(errors).toEqual([]);
   expect(Number(await page.locator("[data-testid=code-to-experience]").getAttribute("data-progress"))).toBeGreaterThan(0.5);
+});
+
+// ── Homepage promotion: the journey is "/", the previous homepage is preserved, old links still land ──────────
+const workTop = page => page.evaluate(() => Math.abs(document.getElementById("work").getBoundingClientRect().top));
+
+test("the homepage is the journey, indexable, with the site's title and canonical", async ({ page }) => {
+  await page.goto("/");
+  await waitForDirector(page);
+  await expect(page).toHaveTitle("Prathmesh Pawar | Software Developer");
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /^https:\/\/prathmesh-portfolio\.vercel\.app\/?$/);
+  await expect(page.locator("[data-cte-step]")).toHaveCount(12);
+  await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(1);
+});
+
+test("the previous homepage stays available at /legacy-home and the alias route points to the homepage", async ({ page }) => {
+  await page.goto("/legacy-home");
+  await expect(page).toHaveTitle("Portfolio Archive | Prathmesh Pawar");
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  await page.goto("/code-to-experience");
+  await waitForDirector(page);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /noindex/);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /^https:\/\/prathmesh-portfolio\.vercel\.app\/?$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Software starts with.*a human idea/);
+  await expect(page.locator("[data-cte-step]")).toHaveCount(12);
+});
+
+test("chapter rail and logo preserve the destination through reload and browser history", async ({ page }) => {
+  await page.goto("/#database");
+  await waitForDirector(page);
+  await page.getByRole("link", { name: "Go to Selected engineering" }).click();
+  await expect(page).toHaveURL(/\/#work$/);
+  await expect(page.locator("#work")).toBeInViewport({ ratio: 0.2 });
+  await page.reload();
+  await waitForDirector(page);
+  await expect.poll(() => workTop(page)).toBeLessThan(2);
+  await page.goBack();
+  await expect(page.locator("#database")).toBeInViewport({ ratio: 0.2 });
+  await page.goForward();
+  await expect(page.locator("#work")).toBeInViewport({ ratio: 0.2 });
+  await page.locator(".cte-brand").click();
+  await expect(page).toHaveURL(/\/#studio$/);
+  await expect(page.locator("#studio")).toBeInViewport({ ratio: 0.2 });
+  await page.getByRole("link", { name: "Go to Get in touch" }).click();
+  await expect(page).toHaveURL(/\/#contact$/);
+  await page.getByRole("button", { name: "Back to top" }).click();
+  await expect(page).toHaveURL(/\/#studio$/);
+  await expect(page.locator("#studio")).toBeInViewport({ ratio: 0.2 });
+});
+
+test("legacy homepage fragments retain their mapped professional content on reload", async ({ page }) => {
+  for (const [old, target] of Object.entries({ journey: "source", skills: "about", top: "studio", main: "studio" })) {
+    await page.goto(`/#${old}`);
+    await waitForDirector(page);
+    await expect.poll(() => page.locator(`#${target}`).evaluate(el => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
+    await page.reload();
+    await waitForDirector(page);
+    await expect.poll(() => page.locator(`#${target}`).evaluate(el => Math.abs(el.getBoundingClientRect().top))).toBeLessThan(2);
+  }
+});
+
+test("old homepage anchors and case-study return links land on the projects chapter", async ({ page }) => {
+  await page.goto("/#projects");
+  await waitForDirector(page);
+  await expect.poll(() => workTop(page)).toBeLessThan(2);
+  await page.goto("/work/folio");
+  await page.getByRole("link", { name: "Back to selected work" }).click();
+  await expect(page).toHaveURL(/\/#work$/);
+  await waitForDirector(page);
+  await expect.poll(() => workTop(page)).toBeLessThan(2);
+});
+
+test("approved cinematic case study preserves content boundaries, metadata and working navigation", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(String(error)));
+  const response = await page.goto("/work/observatory");
+  expect(response.status()).toBe(200);
+  await expect(page).toHaveTitle("Engineering Observatory | Prathmesh Pawar");
+  const introduction = "A cinematic software-engineering portfolio that follows a real developer photograph into source code, delivery, a request/response journey and an interactive synthetic catalogue.";
+  await expect(page.locator(".study-intro")).toHaveText(introduction);
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", introduction);
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://prathmesh-portfolio.vercel.app/work/observatory");
+  await expect(page.locator(".study-sections h2")).toHaveText([
+    "Context and users", "Architecture", "Interface decisions", "Assets", "Testing", "Release status", "Limitations",
+  ]);
+  await expect(page.locator(".study-sections")).toContainText("Pause 3D freezes the WebGL layer; films respond to scrolling and are not controlled by that button.");
+  await expect(page.locator(".study-sections")).toContainText("Poly Haven CC0");
+  await expect(page.locator(".study-sections")).toContainText("physical Safari performance has not been verified");
+  await expect(page.getByRole("link", { name: "Portfolio repository" })).toHaveAttribute("href", "https://github.com/prathmeeesh/prathmesh-portfolio");
+  await expect(page.getByRole("link", { name: "Download CV" })).toHaveAttribute("href", "/Prathmesh_Pawar_CV.pdf");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const accessibility = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.getByRole("link", { name: "Explore the journey" }).click();
+  await expect(page).toHaveURL(/\/#source$/);
+  await waitForDirector(page);
+  await expect(page.locator("#source")).toBeInViewport({ ratio: 0.2 });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/work\/observatory$/);
+  await page.getByRole("link", { name: "Back to selected work" }).click();
+  await expect(page).toHaveURL(/\/#work$/);
+  await waitForDirector(page);
+  await expect.poll(() => workTop(page)).toBeLessThan(2);
+  expect(errors).toEqual([]);
 });

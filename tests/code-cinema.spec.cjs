@@ -5,6 +5,9 @@ test('scroll scrubs the story forward and backwards', async ({ page }) => {
   await page.goto('/experiments/code-cinema');
   const story = page.locator('#code-cinema');
   await expect(story).toBeVisible();
+  // The server deliberately renders the static story until motion preferences hydrate.
+  // Measuring its height before that transition scrubs the wrong scroll range.
+  await expect(story).toHaveAttribute('data-static', 'false');
 
   async function scrub(progress) {
     await page.evaluate((p) => {

@@ -9,7 +9,7 @@ test("recruiter journey, evidence boundaries and working CV download", async ({
 }) => {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/");
+  await page.goto("/legacy-home");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     /Engineering.*what comes next/,
   );
@@ -34,19 +34,20 @@ test("recruiter journey, evidence boundaries and working CV download", async ({
       ),
     ),
   ).toBe(true);
-  await expect(page).toHaveTitle("Prathmesh Pawar | Software Developer");
+  await expect(page).toHaveTitle("Portfolio Archive | Prathmesh Pawar");
   expect(errors).toEqual([]);
 });
 
 test("navigation and accessible disclosure work on each viewport", async ({
   page,
-}, testInfo) => {
-  await page.goto("/");
-  if (testInfo.project.name === "mobile") {
-    const menu = page.getByRole("button", {
-      name: "Open navigation",
-      exact: true,
-    });
+}) => {
+  await page.goto("/legacy-home");
+  // Follow the rendered layout, including mobile WebKit, rather than a project name.
+  const menu = page.getByRole("button", {
+    name: "Open navigation",
+    exact: true,
+  });
+  if (await menu.isVisible()) {
     await menu.click();
     await expect(
       page.getByRole("navigation", { name: "Mobile navigation", exact: true }),
@@ -79,7 +80,7 @@ test("navigation and accessible disclosure work on each viewport", async ({
 test("skills support arrow, Home and End keys with useful panels", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/legacy-home");
   const first = page.getByRole("tab", { name: /Commercial/ });
   await first.focus();
   await page.keyboard.press("ArrowRight");
@@ -105,7 +106,7 @@ test("motion can be paused and respects system preference", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/");
+  await page.goto("/legacy-home");
   await page
     .getByRole("button", { name: "Pause animations", exact: true })
     .click();
@@ -125,7 +126,7 @@ test("responsive layout, sampled accessibility and visual evidence", async ({
   page,
 }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await page.goto("/legacy-home");
   await page.evaluate(() => document.fonts.ready);
   await expect(page.getByTestId("engineering-universe")).toHaveAttribute("data-mode", "static");
   expect(
@@ -178,6 +179,9 @@ test("responsive layout, sampled accessibility and visual evidence", async ({
   await page.screenshot({
     path: testInfo.outputPath("homepage-" + testInfo.project.name + ".png"),
     fullPage: true,
+    // WebKit caps bitmap dimensions at 32767px; retain the complete CSS-page evidence
+    // without multiplying this long archive by the emulated phone's device-pixel ratio.
+    scale: "css",
   });
   await page.screenshot({
     path: testInfo.outputPath("hero-" + testInfo.project.name + ".png"),
