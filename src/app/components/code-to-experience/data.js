@@ -86,7 +86,7 @@ export const PROJECTS = [
     title: "Smart AI Research Assistant",
     subtitle: "MSc research · .NET / PostgreSQL / LLM integration",
     body: "Academic research discovery, collections, feeds, summaries, and evidence-aware question answering. No public production deployment is claimed.",
-    href: "/#projects", linkText: "View research overview",
+    href: "#contact", linkText: "Discuss the project",
   },
   {
     title: "Issue Tracker API",

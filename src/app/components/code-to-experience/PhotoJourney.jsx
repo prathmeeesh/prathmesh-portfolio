@@ -205,6 +205,9 @@ const ChapterSections = memo(function ChapterSections({ heroCopyRef, sourceCopyR
 const StageWorld = memo(World);
 const StageEditor = memo(function StageEditor() { return <CodeEditor decorative />; });
 
+// Section ids of the previous homepage, mapped to the chapter that now holds that content.
+const LEGACY_ANCHORS = { projects: "work", journey: "source", skills: "about", top: "studio", main: "studio" };
+
 export default function PhotoJourney() {
   const progressRef = useRef(0);
   const photoRef = useRef(null);
@@ -354,6 +357,7 @@ export default function PhotoJourney() {
     const deepLink = (force = false) => {
       let id = "";
       try { id = location.hash.length > 1 ? decodeURIComponent(location.hash.slice(1)) : ""; } catch { return; }   // malformed %-escape
+      id = LEGACY_ANCHORS[id] ?? id;
       const el = id ? document.getElementById(id) : null;
       if (!el?.hasAttribute("data-cte-step") || (userMoved && !force)) return;
       const root = document.documentElement;
@@ -401,7 +405,13 @@ export default function PhotoJourney() {
   useEffect(() => { window.dispatchEvent(new Event("cte:progress")); }, [paused, quality, reduced]);
   const goTo = useCallback((id) => {
     setMenuOpen(false);
-    document.getElementById(id)?.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
+    const destination = document.getElementById(id);
+    if (!destination) return;
+    // Custom rail/logo scrolling must retain native-link history and reload semantics.
+    // The existing popstate handler restores each chapter when visitors go back/forward.
+    const hash = `#${id}`;
+    if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+    destination.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
   }, [reduced]);
 
   return <div className="cte-site" data-testid="code-to-experience">

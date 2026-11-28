@@ -1,34 +1,13 @@
-import Navbar from "./components/Navbar";
-import EngineeringWorld from "./components/world/EngineeringWorld";
-import About from "./components/About";
-import Skills from "./components/Skills";
-import Projects from "./components/Projects";
-import Experience from "./components/Experience";
-import Education from "./components/Education";
-import Contact from "./components/Contact";
-import Footer from "./components/Footer";
-import MotionProvider from "./components/MotionProvider";
-import ScrollReveal from "./components/ScrollReveal";
+import CodeToExperiencePreview from "./code-to-experience/page";
+
+// The homepage is the "From Code to Experience" journey. Title, description and Open Graph come from the root
+// layout ("Prathmesh Pawar | Software Developer"), so the site keeps its existing search identity.
+// The previous homepage is preserved at /legacy-home (noindex).
+export const metadata = {
+  robots: { index: true, follow: true },
+  alternates: { canonical: "/" },
+};
+
 export default function Page() {
-  return (
-    <MotionProvider>
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-      <Navbar />
-      <main id="main">
-        <EngineeringWorld />
-        <div className="portfolio-content">
-          <Projects />
-          <About />
-          <Skills />
-          <Experience />
-          <Education />
-          <Contact />
-        </div>
-      </main>
-      <Footer />
-      <ScrollReveal />
-    </MotionProvider>
-  );
+  return <CodeToExperiencePreview />;
 }
