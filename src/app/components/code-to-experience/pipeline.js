@@ -34,7 +34,14 @@ export class SequencePlayer {
     this.variant = null;
     this.blobs = [];
     this.bitmaps = new Map(); // frame -> ImageBitmap (LRU via insertion order)
-    this.decoding = new Set();
+    this.decoding = new Map();
+    this.activeDecodes = 0;
+    this.failedFrames = new Set();
+    this.epoch = 0;
+    this.decodeEpoch = 0;
+    this.controller = null;
+    this.idleTasks = new Set();
+    this.active = false;
     this.wanted = -1;
     this.drawn = -1;
     this.size = { w: 0, h: 0, dpr: 1 };
@@ -51,23 +58,38 @@ export class SequencePlayer {
     if (this.variant === variant || this.disposed) return;
     this.variant = variant;
     this.reset();
-    const res = await fetch(`${this.base}/${variant}/manifest.json`);
+    const epoch = this.epoch;
+    this.controller = new AbortController();
+    const signal = this.controller.signal;
+    const res = await fetch(`${this.base}/${variant}/manifest.json`, { signal });
     if (!res.ok) throw new Error(`manifest ${res.status}`);
     const manifest = await res.json();
-    if (this.disposed || this.variant !== variant) return;
+    if (this.disposed || this.epoch !== epoch) return;
     this.manifest = manifest;
     this.blobs = new Array(manifest.frames).fill(null);
     this.canvas.dataset.frames = String(manifest.frames);
     this.onReady?.();
-    this.fetchAll(variant);
+    this.fetchAll(variant, epoch, signal);
   }
 
   reset() {
+    this.epoch += 1;
+    this.decodeEpoch += 1;
+    this.controller?.abort();
+    for (const cancel of this.idleTasks) cancel();
+    this.idleTasks.clear();
+    this.decoding.clear();
+    this.failedFrames.clear();
+    this.active = false;
     for (const bmp of this.bitmaps.values()) bmp.close?.();
     this.bitmaps.clear();
     this.blobs = [];
     this.manifest = null;
     this.drawn = -1;
+    this.wanted = -1;
+    delete this.canvas.dataset.frame;
+    delete this.canvas.dataset.loaded;
+    delete this.canvas.dataset.frames;
   }
 
   // Keyframes first (every 32, 16, 8 … frames) so any scroll position has a nearby frame quickly.
@@ -81,13 +103,19 @@ export class SequencePlayer {
     return list;
   }
 
-  async fetchAll(variant) {
+  async fetchAll(variant, epoch, signal) {
     const { frames, pad = 4, pattern = "{frame}.webp" } = this.manifest;
     const queue = this.order(frames);
     // Frames near the playhead first; everything further away is fetched in idle time, so a cold first scrub does not
     // compete with decoding and drawing (diagnosis: stalls overlapped GPU-process and decode work while ~700
     // responses arrived during one scrub).
-    const idle = () => new Promise(r => (window.requestIdleCallback ? requestIdleCallback(() => r(), { timeout: 700 }) : setTimeout(r, 60)));
+    const idle = () => new Promise(resolve => {
+      const supported = Boolean(window.requestIdleCallback);
+      const cancel = () => { if (supported) window.cancelIdleCallback(id); else clearTimeout(id); finish(); };
+      const finish = () => { this.idleTasks.delete(cancel); resolve(); };
+      const id = supported ? window.requestIdleCallback(finish, { timeout: 700 }) : setTimeout(finish, 60);
+      this.idleTasks.add(cancel);
+    });
     const next = async () => {
       if (this.wanted >= 0) {
         let best = -1;
@@ -98,25 +126,26 @@ export class SequencePlayer {
       return queue.shift();
     };
     const worker = async () => {
-      while (queue.length && !this.disposed && this.variant === variant) {
+      while (queue.length && !this.disposed && this.epoch === epoch) {
         const f = await next();
-        if (f === undefined) break;
+        if (f === undefined || signal.aborted || this.disposed || this.epoch !== epoch) break;
         this.inflight = (this.inflight || 0) + 1;
         this.canvas.dataset.inflight = String(this.inflight);
         try {
           const name = pattern.replace("{frame}", String(f).padStart(pad, "0"));
-          const res = await fetch(`${this.base}/${variant}/${name}`);
+          const res = await fetch(`${this.base}/${variant}/${name}`, { signal });
           if (!res.ok) continue;
-          this.blobs[f] = await res.blob();
-          if (this.variant !== variant) return;
+          const blob = await res.blob();
+          if (this.disposed || this.epoch !== epoch) return;
+          this.blobs[f] = blob;
           // A newly arrived frame may be closer to the wanted one than what is on screen.
-          if (Math.abs(f - this.wanted) < Math.abs(this.drawn - this.wanted)) this.request(this.wanted);
+          if (this.active && Math.abs(f - this.wanted) < Math.abs(this.drawn - this.wanted)) this.request(this.wanted);
         } catch { /* network hiccup: the nearest available frame keeps showing */ }
         finally { this.inflight -= 1; this.canvas.dataset.inflight = String(this.inflight); }
       }
     };
     await Promise.all(Array.from({ length: this.concurrency }, worker));
-    if (!this.disposed && this.variant === variant) this.canvas.dataset.loaded = "true";
+    if (!this.disposed && this.epoch === epoch) this.canvas.dataset.loaded = "true";
   }
 
   frameFor(t) {
@@ -160,11 +189,12 @@ export class SequencePlayer {
 
   seek(t) {
     if (!this.manifest) return;
+    this.active = true;
     this.request(this.frameFor(t));
   }
 
   request(frame) {
-    if (!this.manifest || frame < 0) return;
+    if (!this.active || !this.manifest || frame < 0 || this.disposed) return;
     this.wanted = frame;
     if (this.bitmaps.has(frame)) { this.draw(frame); }
     else {
@@ -177,20 +207,23 @@ export class SequencePlayer {
   }
 
   async decode(frame) {
-    if (!this.manifest || frame < 0 || frame >= this.manifest.frames) return;
-    if (this.bitmaps.has(frame) || this.decoding.has(frame)) return;
+    if (!this.active || !this.manifest || this.disposed || frame < 0 || frame >= this.manifest.frames) return;
+    // A bounded cache alone did not bound simultaneous native image decodes.
+    if (this.activeDecodes >= 2 || this.failedFrames.has(frame) || this.bitmaps.has(frame) || this.decoding.has(frame)) return;
     let blob = this.blobs[frame];
     if (!blob) {
       // Not downloaded yet: decode the nearest downloaded frame instead (keeps the picture close).
-      const alt = this.nearest(frame, f => f >= 0 && f < this.blobs.length && this.blobs[f] && !this.bitmaps.has(f) && !this.decoding.has(f));
+      const alt = this.nearest(frame, f => f >= 0 && f < this.blobs.length && this.blobs[f] && !this.failedFrames.has(f) && !this.bitmaps.has(f) && !this.decoding.has(f));
       if (alt < 0 || Math.abs(alt - frame) > 32) return;
       frame = alt;
       blob = this.blobs[alt];
     }
-    this.decoding.add(frame);
+    const ticket = { epoch: this.epoch, decodeEpoch: this.decodeEpoch };
+    this.decoding.set(frame, ticket);
+    this.activeDecodes += 1;
     try {
       const bmp = await createImageBitmap(blob);
-      if (this.disposed || !this.manifest) { bmp.close?.(); return; }
+      if (this.disposed || !this.active || !this.manifest || ticket.epoch !== this.epoch || ticket.decodeEpoch !== this.decodeEpoch) { bmp.close?.(); return; }
       this.bitmaps.set(frame, bmp);
       while (this.bitmaps.size > this.cacheSize) {
         // Evict the decoded frame furthest from the one we want.
@@ -200,8 +233,13 @@ export class SequencePlayer {
         this.bitmaps.delete(worst);
       }
       if (frame === this.wanted || Math.abs(frame - this.wanted) < Math.abs(this.drawn - this.wanted)) this.draw(frame);
+    } catch {
+      if (ticket.epoch === this.epoch) this.failedFrames.add(frame);
+      // Keep the last valid picture or HTML fallback; malformed images must not reject unhandled.
     } finally {
-      this.decoding.delete(frame);
+      if (this.decoding.get(frame) === ticket) this.decoding.delete(frame);
+      this.activeDecodes -= 1;
+      if (!this.disposed && this.active) this.request(this.wanted);
     }
   }
 
@@ -221,7 +259,9 @@ export class SequencePlayer {
 
   // Frees decoded frames while the film is off screen; the canvas keeps its last picture until the next draw.
   release() {
-    if (!this.bitmaps.size) return;
+    if (!this.active && !this.bitmaps.size) return;
+    this.active = false;
+    this.decodeEpoch += 1;
     for (const bmp of this.bitmaps.values()) bmp.close?.();
     this.bitmaps.clear();
     this.drawn = -1;
@@ -229,6 +269,8 @@ export class SequencePlayer {
 
   dispose() {
     this.disposed = true;
+    this.onReady = null;
+    this.onFirstPicture = null;
     this.reset();
   }
 }

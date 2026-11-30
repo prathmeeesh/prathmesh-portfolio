@@ -1,7 +1,7 @@
 "use client";
 
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Component, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { CAMERA_FOV, HANDOFF_END, HANDOFF_START, MAX_PROGRESS, UNIT, cameraAt, signalAt } from "./journeyPath";
 
@@ -238,19 +238,8 @@ function Signal({ progressRef, paused }) {
 }
 
 function FrameDirector({ progressRef, paused }) {
-  const { invalidate, gl, scene, camera } = useThree();
-  // Compile every material up front. Rendering is gated to when the world is visible, so lazily
-  // compiled shaders would otherwise all land on its first visible frame (measured ~0.6 s stall).
-  // One warm-up render with culling off also uploads every geometry buffer (compile() does not), so
-  // meshes deep in the corridor are not uploaded on the world's first visible frame either.
-  useEffect(() => {
-    gl.compile(scene, camera);
-    const culled = [];
-    scene.traverse((object) => { if (object.frustumCulled) { culled.push(object); object.frustumCulled = false; } });
-    gl.render(scene, camera);
-    culled.forEach((object) => { object.frustumCulled = true; });
-    invalidate();
-  }, [gl, scene, camera, invalidate]);
+  const { invalidate } = useThree();
+  // Keep normal frustum culling: do not upload/render every hidden chamber at route mount.
   useEffect(() => {
     const update = () => invalidate();
     window.addEventListener("cte:progress", update);
@@ -295,37 +284,46 @@ function WorldScene({ progressRef, paused }) {
   </>;
 }
 
-export default function World({ progressRef, paused, reduced, quality = "auto" }) {
-  const [supported, setSupported] = useState(null);
-  useEffect(() => {
-    if (reduced) return;
-    const probe = document.createElement("canvas");
-    const gl = probe.getContext("webgl2") || probe.getContext("webgl");
-    const ready = Boolean(gl);
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    const frame = requestAnimationFrame(() => setSupported(ready));
-    return () => cancelAnimationFrame(frame);
-  }, [reduced]);
+function LightweightWorld() {
+  return <div className="cte-world-fallback" aria-hidden="true" data-testid="cte-fallback" />;
+}
 
-  if (reduced || supported === false) {
-    return <div className="cte-world-fallback" aria-hidden="true" data-testid="cte-fallback" />;
-  }
-  if (supported === null) return null;
+class RendererBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <LightweightWorld /> : this.props.children; }
+}
+
+function ContextLifecycle({ onLost }) {
+  const { gl } = useThree();
+  useEffect(() => {
+    const canvas = gl.domElement;
+    canvas.addEventListener("webglcontextlost", onLost);
+    return () => canvas.removeEventListener("webglcontextlost", onLost);
+  }, [gl, onLost]);
+  return null;
+}
+
+export default function World({ progressRef, paused, reduced, enabled = false, quality = "auto" }) {
+  const [failed, setFailed] = useState(false);
+  if (reduced || failed) return <LightweightWorld />;
+  if (!enabled) return null;
 
   const dpr = quality === "low" ? 1 : quality === "high" ? Math.min(1.75, typeof window === "undefined" ? 1 : window.devicePixelRatio) : [1, 1.45];
 
-  return <div className="cte-world" data-testid="cte-world">
+  return <RendererBoundary><div className="cte-world" data-testid="cte-world">
     <Canvas
       frameloop="demand"
       dpr={dpr}
       camera={{ fov: CAMERA_FOV, near: 0.1, far: 110, position: [0, 1, 10.5] }}
-      gl={{ antialias: quality !== "low", alpha: true, powerPreference: "high-performance" }}
+      gl={{ antialias: quality !== "low", alpha: true, powerPreference: "default" }}
+      fallback={<LightweightWorld />}
       onCreated={({ gl }) => {
         gl.setClearColor("#071222", 0);
-        gl.domElement.addEventListener("webglcontextlost", () => setSupported(false), { once: true });
       }}
     >
       <WorldScene progressRef={progressRef} paused={paused} />
+      <ContextLifecycle onLost={() => setFailed(true)} />
     </Canvas>
-  </div>;
+  </div></RendererBoundary>;
 }

@@ -524,6 +524,79 @@ test("a malformed URL fragment does not break the page", async ({ page }) => {
 // ── Homepage promotion: the journey is "/", the previous homepage is preserved, old links still land ──────────
 const workTop = page => page.evaluate(() => Math.abs(document.getElementById("work").getBoundingClientRect().top));
 
+test.describe("native chapter landing before hydration", () => {
+  test.use({ javaScriptEnabled: false });
+  test("fragment reload has the same zero-offset origin without the director", async ({ page }) => {
+    await page.goto("/#work");
+    await expect.poll(() => workTop(page)).toBeLessThan(2);
+    await page.reload();
+    await expect.poll(() => workTop(page)).toBeLessThan(2);
+    await expect(page.locator("#work")).toBeInViewport({ ratio: 0.2 });
+  });
+});
+
+test("WebGL fallback allocation waits for the hand-off and its camera rewinds when films are unavailable", async ({ page }) => {
+  // A loaded film intentionally stops the hidden fallback's render loop. Exercise the actual fallback path.
+  await page.route("**/cinematic/**/manifest.json", route => route.fulfill({ status: 503, body: "Unavailable for this test" }));
+  await page.goto("/#source");
+  await waitForDirector(page);
+  await expect(page.getByTestId("cte-world")).toHaveCount(0);
+  await scrollToProgress(page, 1.35);
+  const canvas = page.locator('[data-testid="cte-world"] canvas');
+  await expect(canvas).toHaveAttribute("data-camera", /\d/);
+  const first = await canvas.getAttribute("data-camera");
+  await scrollToProgress(page, 1.45);
+  await expect.poll(() => canvas.getAttribute("data-camera")).not.toBe(first);
+  await scrollToProgress(page, 1.35);
+  await expect(canvas).toHaveAttribute("data-camera", first);
+  await page.getByRole("button", { name: "Pause 3D" }).click();
+  await scrollToProgress(page, 1.45);
+  await expect(canvas).toHaveAttribute("data-camera", first);
+  await page.getByRole("combobox", { name: "3D rendering quality" }).selectOption("low");
+  await expect.poll(() => canvas.evaluate(el => el.width)).toBe(page.viewportSize().width);
+  await page.getByRole("button", { name: "Resume 3D" }).click();
+  await expect.poll(() => canvas.getAttribute("data-camera")).not.toBe(first);
+  // Leave the document first: a hash-only navigation intentionally retains its Canvas for rewind.
+  await page.goto("/work/observatory");
+  await page.goto("/#work");
+  await waitForDirector(page);
+  await expect(page.getByTestId("cte-world")).toHaveCount(0);
+  expect((await box(page, ".cte-world-layer")).opacity).toBe(0);
+});
+
+test("unavailable WebGL falls back without blocking the catalogue or chapter links", async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+      return /webgl/i.test(kind) ? null : original.call(this, kind, ...args);
+    };
+  });
+  await page.goto("/");
+  await waitForDirector(page);
+  await scrollToProgress(page, 1.35);
+  await expect(page.getByTestId("cte-fallback")).toBeAttached();
+  await page.getByRole("link", { name: "Go to Selected engineering" }).click();
+  await expect(page).toHaveURL(/\/#work$/);
+  await expect.poll(() => workTop(page)).toBeLessThan(2);
+  await scrollToProgress(page, 7);
+  await page.getByLabel("Try a catalogue search").fill("reliable");
+  await expect(page.locator(".cte-result-count")).toHaveText("1 book");
+});
+
+test("a context-loss event releases WebGL and keeps chapter navigation usable", async ({ page }) => {
+  await page.goto("/");
+  await waitForDirector(page);
+  await scrollToProgress(page, 1.35);
+  const canvas = page.locator('[data-testid="cte-world"] canvas');
+  await expect(canvas).toHaveAttribute("data-camera", /\d/);
+  // Exercise the application event handler; this is not a simulated native GPU-process crash.
+  await canvas.evaluate(el => el.dispatchEvent(new Event("webglcontextlost")));
+  await expect(page.getByTestId("cte-fallback")).toBeAttached();
+  await expect(page.getByTestId("cte-world")).toHaveCount(0);
+  await page.getByRole("link", { name: "Go to Selected engineering" }).click();
+  await expect.poll(() => workTop(page)).toBeLessThan(2);
+});
+
 test("the homepage is the journey, indexable, with the site's title and canonical", async ({ page }) => {
   await page.goto("/");
   await waitForDirector(page);

@@ -224,6 +224,8 @@ export default function PhotoJourney() {
   const meterRef = useRef(null);
   const trackRef = useRef(null);
   const activeRef = useRef(0);
+  const worldStarted = useRef(false);
+  const [worldEnabled, setWorldEnabled] = useState(false);
   const [active, setActive] = useState(0);
   const [reduced, setReduced] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -248,6 +250,15 @@ export default function PhotoJourney() {
     let observer = null;
     let disposed = false;
     let fallback = null;
+    let fallbackResize = null;
+    const frames = new Set();
+    const schedule = callback => {
+      if (disposed) return;
+      const id = requestAnimationFrame(() => { frames.delete(id); if (!disposed) callback(); });
+      frames.add(id);
+    };
+    const restoration = history.scrollRestoration;
+    history.scrollRestoration = "manual";
     const sections = Array.from(document.querySelectorAll("[data-cte-step]"));
     const siteEl = document.querySelector("[data-testid=code-to-experience]");
     const packet = packetRef.current;
@@ -293,7 +304,7 @@ export default function PhotoJourney() {
     const loadFilm = film => film.player.load(sequenceVariant()).catch(() => { /* the film is skipped; the page stays complete */ });
     for (const film of films) {
       film.player.onReady = () => render();
-      film.player.onFirstPicture = () => requestAnimationFrame(render);   // reveal the film as soon as it has a frame
+      film.player.onFirstPicture = () => schedule(render);   // cancelled if the route unmounts
     }
 
     const measure = () => {
@@ -313,7 +324,14 @@ export default function PhotoJourney() {
     };
 
     const render = () => {
+      if (disposed) return;
       const t = progressAt(window.scrollY);
+      // Start just before the packet hand-off; retain one Canvas for rewind until unmount.
+      // The photograph/editor and direct work links do not need GPU scene allocation.
+      if (motionOK && t > 1.1 && t < 9 && !worldStarted.current) {
+        worldStarted.current = true;
+        setWorldEnabled(true);
+      }
       progressRef.current = t;
       siteEl?.setAttribute("data-progress", t.toFixed(5)); // QA hook: the director's own progress
       const selected = Math.min(CHAPTERS.length - 1, Math.floor(t + 0.3));
@@ -367,9 +385,12 @@ export default function PhotoJourney() {
       root.style.scrollBehavior = previous;
     };
     deepLink();
-    document.fonts?.ready.then(() => { if (!disposed) requestAnimationFrame(() => deepLink()); });
+    const onSettled = () => schedule(() => { deepLink(); measure(); render(); });
+    document.fonts?.ready.then(onSettled);
+    window.addEventListener("load", onSettled);
+    window.addEventListener("pageshow", onSettled);
     // Back/forward between chapter URLs: the router does not restore the position, so jump to the chapter.
-    const onPop = () => requestAnimationFrame(() => deepLink(true));
+    const onPop = () => schedule(() => { deepLink(true); measure(); render(); });
     window.addEventListener("popstate", onPop);
     Promise.all([import("gsap"), import("gsap/ScrollTrigger")]).then(([g, s]) => {
       if (disposed) return;
@@ -378,27 +399,35 @@ export default function PhotoJourney() {
       trigger = ScrollTrigger.create({
         id: "cte-director", start: 0, end: "max",
         onUpdate: render,
-        onRefresh: () => { measure(); render(); },
+        onRefresh: () => { measure(); deepLink(); render(); },
       });
       document.querySelector("[data-testid=code-to-experience]")?.setAttribute("data-director", "scrolltrigger");
       observer = new ResizeObserver(() => ScrollTrigger.refresh());
       observer.observe(document.getElementById("cte-main"));
       document.fonts?.ready.then(() => { if (!disposed) ScrollTrigger.refresh(); });
     }).catch(() => {
+      if (disposed) return;
       // GSAP failed to load: keep the page fully usable with a plain rAF-throttled listener.
       let frame = 0;
-      fallback = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); };
+      fallback = () => { if (!frame) { frame = 1; schedule(() => { frame = 0; render(); }); } };
+      fallbackResize = () => { measure(); deepLink(); render(); };
       window.addEventListener("scroll", fallback, { passive: true });
-      window.addEventListener("resize", () => { measure(); render(); });
+      window.addEventListener("resize", fallbackResize);
       document.querySelector("[data-testid=code-to-experience]")?.setAttribute("data-director", "fallback");
     });
     return () => {
       disposed = true;
+      for (const id of frames) cancelAnimationFrame(id);
       for (const film of films) { clearTimeout(film.dwell); film.player.dispose(); }
+      for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) window.removeEventListener(type, markMoved);
       window.removeEventListener("popstate", onPop);
+      window.removeEventListener("load", onSettled);
+      window.removeEventListener("pageshow", onSettled);
       trigger?.kill();
       observer?.disconnect();
       if (fallback) window.removeEventListener("scroll", fallback);
+      if (fallbackResize) window.removeEventListener("resize", fallbackResize);
+      history.scrollRestoration = restoration;
     };
   }, []);
 
@@ -407,12 +436,12 @@ export default function PhotoJourney() {
     setMenuOpen(false);
     const destination = document.getElementById(id);
     if (!destination) return;
-    // Custom rail/logo scrolling must retain native-link history and reload semantics.
+    // Chapter jumps retain native-link history without animating through unrelated film ranges.
     // The existing popstate handler restores each chapter when visitors go back/forward.
     const hash = `#${id}`;
     if (window.location.hash !== hash) window.history.pushState(null, "", hash);
-    destination.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "start" });
-  }, [reduced]);
+    destination.scrollIntoView({ behavior: "instant", block: "start" });
+  }, []);
 
   return <div className="cte-site" data-testid="code-to-experience">
     <a className="cte-skip" href="#work">Skip the film — go to projects</a>
@@ -423,7 +452,7 @@ export default function PhotoJourney() {
       <canvas className="cte-sequence" ref={libraryRef} data-testid="cte-sequence-library" />
       <div className="cte-dim" />
       <div className="cte-world-layer" ref={worldLayerRef}>
-        <StageWorld progressRef={progressRef} paused={paused} quality={quality} reduced={reduced} />
+        <StageWorld progressRef={progressRef} paused={paused} quality={quality} reduced={reduced} enabled={worldEnabled} />
       </div>
       <div className="cte-stage-vignette" />
       <div className="cte-stage-grid" />
@@ -459,7 +488,7 @@ export default function PhotoJourney() {
     </header>
     <div className="cte-progress" role="progressbar" aria-label="Engineering journey progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={0} ref={meterRef}><span ref={trackRef} /></div>
     <nav className="cte-rail" aria-label="Jump to a chapter">
-      {/* Links, so chapter jumps work before hydration and without JavaScript; JS adds smooth scrolling. */}
+      {/* Native links also work before hydration; JS keeps the chapter URL and closes the menu. */}
       {CHAPTERS.map((chapter, i) => <a key={chapter.id} href={`#${chapter.id}`} className={active === i ? "cte-rail-active" : ""} aria-current={active === i ? "step" : undefined} onClick={event=>{event.preventDefault();goTo(chapter.id);}} aria-label={`Go to ${chapter.label}`} title={chapter.label}><span/></a>)}
     </nav>
     <main id="cte-main" className="cte-main">
