@@ -1,4 +1,6 @@
 /* From Code to Experience — isolated preview, intentionally does not override V2. */
+/* Chapter padding clears the header. Native fragments and the director share one origin. */
+html:has(.cte-site){scroll-padding-top:0;scroll-behavior:auto}
 .cte-site{--ink:#ecf5f6;--muted:#a7b6c4;--line:rgba(169,210,224,.19);--mint:#69e2d6;--amber:#f6be82;position:relative;isolation:isolate;overflow:clip;background:#050a12;color:var(--ink);font-family:var(--font-geist-sans),Arial,sans-serif;line-height:1.5}
 .cte-site *{box-sizing:border-box}
 .cte-site a{color:inherit;text-decoration:none}
@@ -38,7 +40,7 @@
 .cte-rail a span{width:18px;height:2px;background:rgba(194,219,231,.36);transition:background .2s,width .2s}
 .cte-rail a.cte-rail-active span{width:31px;background:var(--mint)}
 .cte-main{position:relative;z-index:2}
-.cte-section{position:relative;min-height:108svh;scroll-margin-top:80px;display:grid;align-items:center;padding:130px clamp(22px,5.8vw,98px) 120px;pointer-events:none}
+.cte-section{position:relative;min-height:108svh;scroll-margin-top:0;display:grid;align-items:center;padding:130px clamp(22px,5.8vw,98px) 120px;pointer-events:none}
 .cte-section-grid{width:100%;max-width:1500px;margin:0 auto;display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);align-items:center;gap:clamp(25px,5vw,85px)}
 .cte-copy{width:100%;max-width:620px;position:relative;z-index:3;pointer-events:auto}
 .cte-kicker{font:600 10px var(--font-geist-mono),monospace;letter-spacing:.17em;color:#9bd8de;display:flex;align-items:center;gap:10px;margin-bottom:28px}

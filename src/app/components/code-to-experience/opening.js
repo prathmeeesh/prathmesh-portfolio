@@ -254,9 +254,10 @@ export const OPENING_SCENES = [
     id: "world-reveal", start: TIMELINE.world[0], end: TIMELINE.world[1],
     seek(t, ctx) {
       const { refs, sequence } = ctx;
-      // The rendered sequence carries the journey and then holds as the backdrop; the procedural WebGL world is
-      // only the fallback when the sequence cannot load (it never shows its placeholder geometry otherwise).
-      const alpha = sequence ? 0 : smooth(...TIMELINE.world, t);
+      // The rendered sequence carries the journey; WebGL is its fallback when the sequence cannot load.
+      // The professional content after the film uses the page background instead of fallback geometry.
+      // Native fragment positions round to CSS pixels; include that rounding at the projects boundary.
+      const alpha = sequence || t >= 9 - 1 / ctx.vh ? 0 : smooth(...TIMELINE.world, t);
       ctx.state.worldAlpha = alpha;
       if (refs.worldLayer) refs.worldLayer.style.opacity = String(alpha);
     },
