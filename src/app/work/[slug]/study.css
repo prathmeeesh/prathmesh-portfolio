@@ -1,0 +1,11 @@
+/* Case studies share the editorial palette without changing archived experiences. */
+body:has(.study-page){--bg:#080808;--panel:#141414;--text:#f5f5f0;--muted:#a3a3a3;--line:#303030;--cyan:#f5f5f0;--violet:#70968e;background:var(--bg)}
+.study-page{color:var(--text)}
+.study-page h1{font-weight:500;line-height:1.1}
+.study-page :is(h2,h3){font-weight:500;letter-spacing:-.025em}
+.study-page .eyebrow{color:#b6b6b0}
+.study-page .tags{gap:0 20px}
+.study-page .tags li{background:none;border:0;border-radius:0;padding:8px 0;color:var(--muted)}
+.study-page .text-link{color:var(--text);text-decoration-color:#666}
+.study-page .button.primary{background:#f5f5f0;color:#080808;border-color:#f5f5f0;border-radius:2px;box-shadow:none}
+.study-page :is(a,button):focus-visible{outline:2px solid #70968e;outline-offset:5px}

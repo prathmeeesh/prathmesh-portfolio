@@ -35,6 +35,9 @@ test("the photographed display hands off to a full-bleed editor and a followed p
   await scrollToProgress(page, 0);
   const viewport = page.viewportSize();
   const compact = viewport.width <= 800;
+  // The studio camera breathes in time (V4); freeze it so geometry is compared at one camera position. Scroll still
+  // drives everything below, which is what this test is about.
+  await page.getByRole("button", { name: "Pause Motion", exact: true }).click();
 
   // Shot 1: untouched photograph, no overlay yet.
   const photo0 = await box(page, ".cte-photo");
@@ -247,9 +250,10 @@ test("jumping straight to the portfolio downloads no film, and only the viewport
   await expect(page.locator("#about")).toBeInViewport({ ratio: 0.2 });
   await scrollToProgress(page, 1.2);
   await page.waitForTimeout(1500);
-  const other = page.viewportSize().width <= 800 ? "/desktop/" : "/mobile/";
+  // The other orientation's films (either tier) are never fetched.
+  const other = page.viewportSize().width <= 800 ? /\/cinematic\/[a-z]+\/desktop(-hd)?\// : /\/cinematic\/[a-z]+\/mobile(-hd)?\//;
   expect(requests.length).toBeGreaterThan(0);
-  expect(requests.filter(u => u.includes(other))).toEqual([]);
+  expect(requests.filter(u => other.test(u))).toEqual([]);
   expect(requests.filter(u => u.includes("/runtime/") || u.includes("/library/"))).toEqual([]);
 });
 
@@ -268,9 +272,9 @@ test("hero exposes identity, the film, the work, a skip and the CV in one intera
   await page.goto(ROUTE);
   const hero = page.locator("#studio");
   await expect(hero.getByText(/PRATHMESH PAWAR · SOFTWARE ENGINEER/)).toBeVisible();
-  await expect(hero.getByText(/From source code to the systems, services and interfaces people use/)).toBeAttached();
-  await expect(hero.getByRole("link", { name: /Enter the code/i })).toHaveAttribute("href", "#source");
-  await expect(hero.getByRole("link", { name: /Explore my work/i })).toHaveAttribute("href", "#work");
+  await expect(hero.getByText(/I build reliable software across interfaces, backend services and relational databases/)).toBeAttached();
+  await expect(hero.getByRole("link", { name: /Explore the Journey/i })).toHaveAttribute("href", "#source");
+  await expect(hero.getByRole("link", { name: /View My Projects/i })).toHaveAttribute("href", "#work");
   await expect(hero.getByRole("link", { name: /Skip the film/i })).toHaveAttribute("href", "#work");
   // Touch layouts keep the CV in the header menu.
   if (page.viewportSize().width <= 800) await page.getByRole("button", { name: "Menu" }).click();
@@ -297,7 +301,7 @@ test("photo-led journey preserves all 12 narrative chapters and links", async ({
   await expect(page.locator("[data-cte-step]")).toHaveCount(12);
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page.getByRole("heading", { name: /Software starts with/i })).toBeVisible();
-  await expect(page.locator(".cte-photo img")).toHaveAttribute("src", /coding-workspace|workstation/);
+  await expect(page.locator(".cte-photo img")).toHaveAttribute("src", /living-studio-poster-1086x1448\.webp$/);
   await expect(page.getByRole("link", { name: /Download CV/i })).toHaveAttribute("href", "/Prathmesh_Pawar_CV.pdf");
   await expect(page.getByRole("link", { name: /Explore live Folio/i })).toHaveAttribute("href", "https://prathmesh-library.runasp.net/");
 });
@@ -306,7 +310,7 @@ test("the single scroll director reaches projects and returns to the original ph
   await page.goto(ROUTE);
   await page.locator(".cte-rail").getByRole("link", { name: "Go to Selected engineering" }).click();
   await expect(page.locator("#work")).toBeInViewport({ ratio: 0.2, timeout: 15000 });
-  await expect(page.getByRole("heading", { name: /Evidence over/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /My Engineering Projects/i })).toBeVisible();
   await page.locator(".cte-rail").getByRole("link", { name: "Go to The developer" }).click();
   await expect(page.locator("#studio")).toBeInViewport({ ratio: 0.2, timeout: 15000 });
 });
@@ -336,7 +340,7 @@ test("runtime chapters name the real public route and label conceptual parts", a
   await expect(page.locator("#request")).toContainText("GET /api/catalogue?search=reliable");
   await expect(page.locator("#backend")).toContainText(/Middleware stage names are illustrative/);
   await expect(page.locator("#database")).toContainText(/synthetic catalogue/);
-  await expect(page.locator("#experience h2")).toContainText(/From a line of code/);
+  await expect(page.locator("#experience h2")).toContainText(/Software in Action/);
 });
 
 test("reduced motion keeps a complete accessible portfolio without WebGL", async ({ page }) => {
@@ -423,7 +427,7 @@ test("crossing the 800 px breakpoint switches the film variant and keeps playbac
   await scrollToProgress(page, 2.4);
   const canvas = page.getByTestId("cte-sequence");
   await expect(canvas).toHaveAttribute("data-frames", /\d+/, { timeout: 30000 });
-  const mobileManifest = page.waitForResponse(r => r.url().includes("/cinematic/pipeline/mobile/manifest.json"));
+  const mobileManifest = page.waitForResponse(r => /\/cinematic\/pipeline\/mobile(-hd)?\/manifest\.json/.test(r.url()));
   await page.setViewportSize({ width: 390, height: 844 });
   await mobileManifest;
   const m = await page.evaluate(async () => (await fetch("/cinematic/pipeline/mobile/manifest.json")).json());
@@ -549,12 +553,14 @@ test("WebGL fallback allocation waits for the hand-off and its camera rewinds wh
   await expect.poll(() => canvas.getAttribute("data-camera")).not.toBe(first);
   await scrollToProgress(page, 1.35);
   await expect(canvas).toHaveAttribute("data-camera", first);
-  await page.getByRole("button", { name: "Pause 3D" }).click();
+  await page.getByRole("button", { name: "Pause Motion" }).click();
   await scrollToProgress(page, 1.45);
   await expect(canvas).toHaveAttribute("data-camera", first);
+  await page.locator(".cte-experience-controls summary").click();
   await page.getByRole("combobox", { name: "3D rendering quality" }).selectOption("low");
+  await page.locator(".cte-experience-controls summary").click();
   await expect.poll(() => canvas.evaluate(el => el.width)).toBe(page.viewportSize().width);
-  await page.getByRole("button", { name: "Resume 3D" }).click();
+  await page.getByRole("button", { name: "Resume Motion" }).click();
   await expect.poll(() => canvas.getAttribute("data-camera")).not.toBe(first);
   // Leave the document first: a hash-only navigation intentionally retains its Canvas for rewind.
   await page.goto("/work/observatory");
@@ -565,6 +571,8 @@ test("WebGL fallback allocation waits for the hand-off and its camera rewinds wh
 });
 
 test("unavailable WebGL falls back without blocking the catalogue or chapter links", async ({ page }) => {
+  // WebGL is only the fallback for unavailable films, so exercise that path.
+  await page.route("**/cinematic/**/manifest.json", route => route.fulfill({ status: 503, body: "Unavailable for this test" }));
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
@@ -584,6 +592,7 @@ test("unavailable WebGL falls back without blocking the catalogue or chapter lin
 });
 
 test("a context-loss event releases WebGL and keeps chapter navigation usable", async ({ page }) => {
+  await page.route("**/cinematic/**/manifest.json", route => route.fulfill({ status: 503, body: "Unavailable for this test" }));
   await page.goto("/");
   await waitForDirector(page);
   await scrollToProgress(page, 1.35);
@@ -600,7 +609,7 @@ test("a context-loss event releases WebGL and keeps chapter navigation usable", 
 test("the homepage is the journey, indexable, with the site's title and canonical", async ({ page }) => {
   await page.goto("/");
   await waitForDirector(page);
-  await expect(page).toHaveTitle("Prathmesh Pawar | Software Developer");
+  await expect(page).toHaveTitle("Prathmesh Pawar | Software Engineer");
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", /^index, follow/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", /^https:\/\/prathmesh-portfolio\.vercel\.app\/?$/);
   await expect(page.locator("[data-cte-step]")).toHaveCount(12);
@@ -675,9 +684,10 @@ test("approved cinematic case study preserves content boundaries, metadata and w
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", introduction);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://prathmesh-portfolio.vercel.app/work/observatory");
   await expect(page.locator(".study-sections h2")).toHaveText([
-    "Context and users", "Architecture", "Interface decisions", "Assets", "Testing", "Release status", "Limitations",
+    "Context and users", "Architecture", "Independent motion", "Interface decisions", "Assets", "Testing", "Release status", "Limitations",
   ]);
-  await expect(page.locator(".study-sections")).toContainText("Pause 3D freezes the WebGL layer; films respond to scrolling and are not controlled by that button.");
+  await expect(page.locator(".study-sections")).toContainText("Pause Motion suspends the living studio, ambient effects and the WebGL fallback; films remain controlled by the visitor’s scrolling.");
+  await expect(page.locator(".study-sections")).toContainText("AI-assisted development and creative tooling");
   await expect(page.locator(".study-sections")).toContainText("Poly Haven CC0");
   await expect(page.locator(".study-sections")).toContainText("physical Safari performance has not been verified");
   await expect(page.getByRole("link", { name: "Portfolio repository" })).toHaveAttribute("href", "https://github.com/prathmeeesh/prathmesh-portfolio");

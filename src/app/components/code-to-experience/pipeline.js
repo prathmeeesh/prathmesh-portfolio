@@ -43,10 +43,29 @@ export class SequencePlayer {
     this.idleTasks = new Set();
     this.active = false;
     this.wanted = -1;
+    this.dir = 1;          // direction of travel: decoding and fetching lean ahead of the playhead
     this.drawn = -1;
     this.size = { w: 0, h: 0, dpr: 1 };
     this.disposed = false;
     this.onReady = null;
+    this.maxDpr = 1.5;
+    this.suspended = false;
+    this.resumeWaiters = new Set();
+  }
+
+  configure({ maxDpr, cacheSize, decodeWindow, concurrency }) {
+    Object.assign(this, { maxDpr, cacheSize, decodeWindow, concurrency });
+    while (this.bitmaps.size > cacheSize) {
+      const furthest = [...this.bitmaps.keys()].sort((a, b) => Math.abs(b - this.wanted) - Math.abs(a - this.wanted))[0];
+      this.bitmaps.get(furthest)?.close?.();
+      this.bitmaps.delete(furthest);
+    }
+  }
+
+  wake() { for (const resume of this.resumeWaiters) resume(); this.resumeWaiters.clear(); }
+  setSuspended(value) { this.suspended = value; if (!value) this.wake(); }
+  waitForWork() {
+    return this.active && !this.suspended || this.disposed ? Promise.resolve() : new Promise(resolve => this.resumeWaiters.add(resolve));
   }
 
   get ready() { return Boolean(this.manifest); }
@@ -76,6 +95,7 @@ export class SequencePlayer {
     this.epoch += 1;
     this.decodeEpoch += 1;
     this.controller?.abort();
+    this.wake();
     for (const cancel of this.idleTasks) cancel();
     this.idleTasks.clear();
     this.decoding.clear();
@@ -116,10 +136,12 @@ export class SequencePlayer {
       const id = supported ? window.requestIdleCallback(finish, { timeout: 700 }) : setTimeout(finish, 60);
       this.idleTasks.add(cancel);
     });
+    // Frames behind the direction of travel count double: a forward scrub fetches what it is about to show.
+    const cost = f => { const d = (f - this.wanted) * this.dir; return d >= 0 ? d : -2 * d; };
     const next = async () => {
       if (this.wanted >= 0) {
         let best = -1;
-        for (let i = 0; i < queue.length; i++) if (Math.abs(queue[i] - this.wanted) <= NEAR && (best < 0 || Math.abs(queue[i] - this.wanted) < Math.abs(queue[best] - this.wanted))) best = i;
+        for (let i = 0; i < queue.length; i++) if (cost(queue[i]) <= NEAR && (best < 0 || cost(queue[i]) < cost(queue[best]))) best = i;
         if (best >= 0) return queue.splice(best, 1)[0];
       }
       await idle();
@@ -127,8 +149,11 @@ export class SequencePlayer {
     };
     const worker = async () => {
       while (queue.length && !this.disposed && this.epoch === epoch) {
+        await this.waitForWork();
+        if (signal.aborted || this.disposed || this.epoch !== epoch) break;
         const f = await next();
         if (f === undefined || signal.aborted || this.disposed || this.epoch !== epoch) break;
+        if (!this.active || this.suspended) { queue.unshift(f); continue; }
         this.inflight = (this.inflight || 0) + 1;
         this.canvas.dataset.inflight = String(this.inflight);
         try {
@@ -161,13 +186,17 @@ export class SequencePlayer {
     return -1;
   }
 
+  // The canvas holds a frame at the film's own resolution and CSS (object-fit: cover) scales it on the compositor, so
+  // every draw is a straight copy. Measured: scaling each frame into a viewport-sized canvas cost page frames while
+  // scrubbing, for no detail (the frames are 1280 × 720 / 540 × 960). `size` keeps the viewport for fit().
   resize(vw, vh) {
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
-    if (this.size.w === vw && this.size.h === vh && this.size.dpr === dpr) return;
-    this.size = { w: vw, h: vh, dpr };
-    this.canvas.width = Math.round(vw * dpr);
-    this.canvas.height = Math.round(vh * dpr);
-    this.drawn = -1;
+    const w = this.manifest?.width ?? 1, h = this.manifest?.height ?? 1;
+    if (this.size.w !== vw || this.size.h !== vh) this.size = { w: vw, h: vh, dpr: 1 };
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this.drawn = -1;
+    }
   }
 
   // object-fit: cover mapping from frame pixels to viewport pixels.
@@ -181,7 +210,7 @@ export class SequencePlayer {
   // Rendered artifact on screen (from the Blender camera projection) at progress t: centre and radius in px.
   packetAt(t) {
     if (!this.manifest) return null;
-    const row = this.manifest.packet[this.frameFor(t)];
+    const row = this.manifest.packet?.[this.frameFor(t)];
     if (!row || !row[3]) return null;
     const { scale, ox, oy, iw, ih } = this.fit();
     return { x: ox + row[0] * iw * scale, y: oy + row[1] * ih * scale, r: (row[4] ?? 0) * ih * scale };
@@ -190,20 +219,31 @@ export class SequencePlayer {
   seek(t) {
     if (!this.manifest) return;
     this.active = true;
+    this.wake();
     this.request(this.frameFor(t));
   }
 
   request(frame) {
     if (!this.active || !this.manifest || frame < 0 || this.disposed) return;
+    if (this.wanted >= 0 && frame !== this.wanted) this.dir = frame > this.wanted ? 1 : -1;
     this.wanted = frame;
     if (this.bitmaps.has(frame)) { this.draw(frame); }
     else {
-      const fallback = this.nearest(frame, f => this.bitmaps.has(f));
+      // The previous picture stays until a closer one is decoded. Prefer a decoded frame between what is shown and
+      // what is wanted, so the picture never runs ahead of the scroll and then steps back.
+      let fallback = -1;
+      if (this.drawn >= 0) {
+        const lo = Math.min(this.drawn, frame), hi = Math.max(this.drawn, frame);
+        for (const f of this.bitmaps.keys()) if (f >= lo && f <= hi && (fallback < 0 || Math.abs(f - frame) < Math.abs(fallback - frame))) fallback = f;
+      }
+      if (fallback < 0) fallback = this.nearest(frame, f => this.bitmaps.has(f));
       if (fallback >= 0 && fallback !== this.drawn) this.draw(fallback);
       this.decode(frame);
     }
-    // Pre-decode a small window around the wanted frame for smooth scrubbing in either direction.
-    for (let d = 1; d <= this.decodeWindow; d++) { this.decode(frame + d); this.decode(frame - d); }
+    // Pre-decode ahead of the playhead (and a little behind, for a quick reverse). Only two decodes run at once, so
+    // the wanted frame and the next ones always come first; the rest start as those finish.
+    const ahead = this.decodeWindow + 2, behind = Math.max(1, this.decodeWindow >> 1);
+    for (let d = 1; d <= ahead; d++) { this.decode(frame + d * this.dir); if (d <= behind) this.decode(frame - d * this.dir); }
   }
 
   async decode(frame) {
@@ -226,9 +266,9 @@ export class SequencePlayer {
       if (this.disposed || !this.active || !this.manifest || ticket.epoch !== this.epoch || ticket.decodeEpoch !== this.decodeEpoch) { bmp.close?.(); return; }
       this.bitmaps.set(frame, bmp);
       while (this.bitmaps.size > this.cacheSize) {
-        // Evict the decoded frame furthest from the one we want.
+        // Evict the decoded frame furthest from the one we want (frames behind the direction of travel go first).
         let worst = -1, worstDist = -1;
-        for (const f of this.bitmaps.keys()) { const dd = Math.abs(f - this.wanted); if (dd > worstDist) { worst = f; worstDist = dd; } }
+        for (const f of this.bitmaps.keys()) { const d = (f - this.wanted) * this.dir, dd = d >= 0 ? d : -1.5 * d; if (dd > worstDist) { worst = f; worstDist = dd; } }
         this.bitmaps.get(worst)?.close?.();
         this.bitmaps.delete(worst);
       }
@@ -246,12 +286,11 @@ export class SequencePlayer {
   draw(frame) {
     const bmp = this.bitmaps.get(frame);
     if (!bmp || frame === this.drawn) return;
-    const { scale, ox, oy, iw, ih } = this.fit();
-    const dpr = this.size.dpr;
-    this.ctx.drawImage(bmp, ox * dpr, oy * dpr, iw * scale * dpr, ih * scale * dpr);
+    this.ctx.drawImage(bmp, 0, 0, this.canvas.width, this.canvas.height);
     const first = this.drawn < 0;
     this.drawn = frame;
     if (first) this.onFirstPicture?.();
+    else this.onDraw?.();
     this.canvas.dataset.frame = String(frame);
     this.canvas.dataset.decoded = String(this.bitmaps.size);
     this.canvas.dataset.wanted = String(this.wanted);
@@ -265,12 +304,15 @@ export class SequencePlayer {
     for (const bmp of this.bitmaps.values()) bmp.close?.();
     this.bitmaps.clear();
     this.drawn = -1;
+    this.canvas.width = this.canvas.height = 1;
+    this.size = { w: 0, h: 0, dpr: 1 };
   }
 
   dispose() {
     this.disposed = true;
     this.onReady = null;
     this.onFirstPicture = null;
+    this.onDraw = null;
     this.reset();
   }
 }
@@ -282,4 +324,14 @@ export function sequenceOpacity(t, seq = SEQUENCES[0]) {
 // Whether a sequence should be drawing (visible, or about to be, so its first visible frame is already on canvas).
 export function sequenceActive(t, seq) {
   return t > seq.fadeIn[0] - 0.25 && t < seq.fadeOut[1] + 0.05;
+}
+
+// Films are stacked in order (each later film above the earlier one). While a film fades in over the previous one, the
+// previous film stays opaque underneath (its opacity + the incoming opacity, capped at 1), so a cross-fade is a true
+// dissolve between two pictures in both directions, never a dip towards the black page behind them.
+export function layeredOpacities(alphas, ready = alphas.map(() => true)) {
+  return alphas.map((alpha, i) => {
+    const next = alphas[i + 1] ?? 0;
+    return alpha > 0 && next > 0 && ready[i + 1] ? Math.min(1, alpha + next) : alpha;
+  });
 }

@@ -83,10 +83,12 @@ function squareToQuad(quad) {
   return { a: x1 - x0 + g * x1, b: x3 - x0 + h * x3, c: x0, d: y1 - y0 + g * y1, e: y3 - y0 + h * y3, f: y0, g, h };
 }
 
-export function quadToMatrix3d(w, h, quad) {
+export function quadToMatrix3d(w, h, quad, homogeneous = 1) {
   const k = squareToQuad(quad);
   const m = [k.a / w, k.d / w, 0, k.g / w, k.b / h, k.e / h, 0, k.h / h, 0, 0, 1, 0, k.c, k.f, 0, 1];
-  return `matrix3d(${m.map((v) => +v.toFixed(8)).join(",")})`;
+  // A projective matrix means the same at any uniform scale. `homogeneous` > 1 scales it up so its small perspective
+  // terms keep their precision when an engine re-serialises the matrix with a fixed number of decimals (WebKit: 6).
+  return `matrix3d(${m.map((v) => +(v * homogeneous).toFixed(8)).join(",")})`;
 }
 
 // 3 × 3 homography helpers (row-major) for quad → quad maps.

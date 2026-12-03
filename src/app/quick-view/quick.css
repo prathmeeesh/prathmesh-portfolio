@@ -1,0 +1,16 @@
+.cte-quick{min-height:100svh}
+.quick-header{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:24px 5vw;border-bottom:1px solid #303030;flex-wrap:wrap}
+.quick-brand{font-size:13px;font-weight:650;letter-spacing:.08em}
+.quick-header nav{display:flex;flex-wrap:wrap;gap:24px;font-size:14px}
+.quick-header a{padding-block:8px}
+.cte-quick main{max-width:1360px;margin:auto;padding:0 5vw}
+.cte-quick section{padding:80px 0;scroll-margin-top:20px}
+.cte-quick section+section{border-top:1px solid #303030}
+.cte-quick .quick-intro{max-width:800px;padding-top:100px}
+.cte-quick .quick-intro h1{font-size:clamp(52px,7vw,96px)}
+.cte-quick .cte-hero-proof{max-width:620px}
+.cte-quick .cte-copy{max-width:none;pointer-events:auto}
+.cte-quick h2{font-size:clamp(35px,4vw,58px)}
+.cte-quick .cte-description{max-width:650px}
+.quick-mode-note{font-size:12px;color:#a3a3a3;margin-top:24px}
+@media(max-width:600px){.quick-header{gap:16px;padding:20px 24px}.quick-header nav{gap:18px}.cte-quick main{padding:0 24px}.cte-quick section{padding-block:56px}.cte-quick .quick-intro{padding-top:64px}}

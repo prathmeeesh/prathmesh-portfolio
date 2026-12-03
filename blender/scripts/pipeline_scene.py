@@ -53,7 +53,7 @@ if not OUT_NAME.replace("-", "").isalnum():
 EXPORT = arg("no-export", "0") != "1"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
-GENERATOR = "blender/scripts/pipeline_scene.py (v4 engineering district)"
+GENERATOR = "blender/scripts/pipeline_scene.py (v5 mechanics)"
 N_FRAMES = 288                 # frames 0..287
 
 # Look development for the interior facility (v4). One place to tune exposure and light levels.
@@ -123,8 +123,8 @@ ee.taa_render_samples = SAMPLES
 for attr, value in (("use_raytracing", True), ("use_shadows", True), ("use_fast_gi", True),
                     ("fast_gi_method", "GLOBAL_ILLUMINATION"), ("volumetric_tile_size", "8"),
                     ("volumetric_samples", 48), ("volumetric_start", 0.5), ("volumetric_end", 260.0),
-                    ("use_volumetric_shadows", True), ("shadow_pool_size", "512"), ("shadow_ray_count", 2),
-                    ("shadow_step_count", 8), ("use_gtao", True), ("gtao_distance", 1.5)):
+                    ("use_volumetric_shadows", True), ("shadow_pool_size", "1024"), ("shadow_ray_count", 3),
+                    ("shadow_step_count", 12), ("use_gtao", True), ("gtao_distance", 1.5)):
     try_set(ee, attr, value)
 if hasattr(ee, "ray_tracing_options"):
     try_set(ee.ray_tracing_options, "resolution_scale", "2")
@@ -135,6 +135,12 @@ if VARIANT == "mobile":
 else:
     scene.render.resolution_x, scene.render.resolution_y = 1280, 720
 scene.render.resolution_percentage = SCALE
+RES = arg("res", "")                    # V5 masters: an explicit size (e.g. 720x1280) with the variant's own framing
+if RES:
+    _rx, _ry = (int(v) for v in RES.lower().split("x"))
+    if abs(_rx / _ry - scene.render.resolution_x / scene.render.resolution_y) > 1e-3:
+        raise SystemExit(f"--res {RES} changes the {VARIANT} aspect ratio")
+    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = _rx, _ry, 100
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGB"
 scene.render.film_transparent = False
@@ -1450,8 +1456,7 @@ for s in (-1, 1):
     for k in range(5):
         store.box((x, -5 + k * 2.5, 3.3), (0.08, 0.08, 6.6), M["white_metal"])
 store.box((0, 0, 7.6), (12.0, 0.3, 0.3), M["white_metal"])
-store.box((-1.5, 0, 6.8), (0.5, 0.5, 1.4), M["robot"])
-store.box((-1.5, 0, 5.8), (0.12, 0.12, 0.8), M["steel"])
+# (V5: the picker that runs on this bridge is its own animated machine, see "V5 mechanics" below.)
 instance(store.mesh(), "Restore store", (0, -138.0, 0), bevel=0.01)
 
 # BUILD: twin compiler machines either side of the belt, amber heat slits, overhead heater bar, coolant pipes.
@@ -1506,11 +1511,20 @@ scan.box((0, 0.21, 4.05), (2.9, 0.02, 0.04), M["green"])
 for s in (-1, 1):
     scan.box((s * 1.45, 0.21, 2.1), (0.04, 0.02, 3.8), M["green"])
 instance(scan.mesh(), "Scan arch", (0, -176.0, 0), bevel=0.01)
+M["results_tile"] = emissive("Results tiles", GREEN, 1.0)
+_rt = M["results_tile"].node_tree
+_rsep = _rt.nodes.new("ShaderNodeSeparateXYZ")
+_rt.links.new(_rt.nodes.new("ShaderNodeTexCoord").outputs["Object"], _rsep.inputs[0])
+RESULTS_FRONT = _rt.nodes.new("ShaderNodeValue")             # keyed below: the position the run has reached
+RESULTS_FRONT.outputs[0].default_value = -4.0
+_rpos = math_node(_rt, "MULTIPLY_ADD", _rsep.outputs["Z"], 0.45, _rsep.outputs["Y"])
+_rlit = math_node(_rt, "LESS_THAN", _rpos, RESULTS_FRONT.outputs[0])
+_rt.links.new(math_node(_rt, "MULTIPLY_ADD", _rlit, 7.0, 0.35), _rt.nodes["Principled BSDF"].inputs["Emission Strength"])
 board = Builder("Results wall")
 board.box((0, 0, 3.0), (0.2, 7.0, 3.6), M["dark"])
 for r in range(7):
     for c in range(16):
-        board.box((0.11, -3.0 + c * 0.4, 1.6 + r * 0.42), (0.02, 0.2, 0.2), M["green"])
+        board.box((0.11, -3.0 + c * 0.4, 1.6 + r * 0.42), (0.02, 0.2, 0.2), M["results_tile"])
 instance(board.mesh(), "Results wall", (-8.5, -178.0, 0))
 text("BooksControllerTests  ·  passed", (-8.38, -181.0, 5.15), 0.2, M["label"],
      rot=(math.pi / 2, 0, math.pi / 2))
@@ -1521,9 +1535,8 @@ for s in (-1, 1):
     for t_ in (-1, 1):
         press.box((s * 1.7, t_ * 1.4, 2.5), (0.3, 0.3, 5.0), M["white_metal"])
 press.box((0, 0, 5.1), (3.8, 3.2, 0.4), M["white_metal"])
-press.box((0, 0, 4.2), (1.6, 1.6, 0.6), M["steel"])
 for s in (-1, 1):
-    press.cyl((s * 0.5, 0, 4.7), 0.1, 0.6, M["steel"])
+    press.cyl((s * 0.5, 0, 6.1), 0.17, 1.6, M["gunmetal"], segments=20)        # hydraulic cylinders (V5: the head moves)
     press.box((s * 1.7, 1.56, 2.5), (0.02, 0.02, 4.4), M["violet"])
 instance(press.mesh(), "Package press", (0, -198.0, 0), bevel=0.015)
 
@@ -1976,6 +1989,112 @@ for owner in anim_owners:
     for fc in curves:
         for kp in fc.keyframe_points:
             kp.interpolation = "LINEAR"
+
+# ----------------------------------------------------------------------------------------------
+# V5 mechanics: the CI hall and the deployment dock work as machines. Real geometry, keyed per frame, timed to the
+# artifact's passage (RESTORE f136, BUILD f148, TEST f160, PACKAGE f171, docking f287).
+# ----------------------------------------------------------------------------------------------
+def tri(u):
+    u = u % 1.0
+    return 2 * u if u < 0.5 else 2 - 2 * u
+
+
+MECH_KEYED = []
+
+# RESTORE: a picker carriage shuttles along the store bridge (rail z 7.6) and lowers its gripper at each rack wall.
+pk = Builder("Restore picker")
+pk.box((0, 0, 0), (0.7, 0.62, 0.46), M["robot"])
+pk.box((0, 0, 0.29), (0.56, 0.4, 0.12), M["gunmetal"])
+pk.box((0, 0.32, 0.02), (0.5, 0.01, 0.05), M["cyan_soft"])
+picker_o = instance(pk.mesh(), "Restore picker", (0.0, -138.0, 7.2), bevel=0.01)
+hs = Builder("Restore hoist")
+hs.box((0, 0, -0.5), (0.08, 0.08, 1.0), M["steel"])
+hoist_o = instance(hs.mesh(), "Restore hoist", (0.0, 0.0, -0.23))
+hoist_o.parent = picker_o
+gr = Builder("Restore gripper")
+gr.box((0, 0, 0), (0.46, 0.46, 0.1), M["gunmetal"])
+for s_ in (-1, 1):
+    gr.box((s_ * 0.22, 0, -0.2), (0.04, 0.36, 0.32), M["steel"])
+gr.box((0, 0, -0.26), (0.36, 0.36, 0.34), M["crate_box"])
+gr.box((0, 0.181, -0.24), (0.3, 0.004, 0.06), M["cyan"])
+grip_o = instance(gr.mesh(), "Restore gripper", (0.0, 0.0, -1.0), bevel=0.006)
+grip_o.parent = picker_o
+
+# BUILD: the three compile rings carry clamp blocks and turn (the middle one against the others).
+for k in range(3):
+    ring = bpy.data.objects[f"Compile ring {k}"]
+    cb = Builder(f"Compile clamps {k}")
+    for i in range(8):
+        a = 2 * math.pi * i / 8
+        cb.box((0.95 * math.cos(a), 0.95 * math.sin(a), 0.0), (0.2, 0.2, 0.16), M["white_metal"], rot=Matrix.Rotation(a, 3, "Z"))
+        cb.box((0.83 * math.cos(a), 0.83 * math.sin(a), 0.0), (0.05, 0.12, 0.17), M["amber"], rot=Matrix.Rotation(a, 3, "Z"))
+    clamps = instance(cb.mesh(), f"Compile clamps {k}", (0, 0, 0), bevel=0.008)
+    clamps.parent = ring
+    MECH_KEYED.append(("ring", ring, 1.0 if k != 1 else -1.0))
+
+# TEST: the two arms track the artifact through the station and scan back and forth otherwise; a scan beam sweeps
+# the arch.
+ARMS = [(bpy.data.objects["Test arm L"], 0.0), (bpy.data.objects["Test arm R"], math.pi)]
+beam = box("Scan beam", (0, -176.0 + 0.21, 1.0), (2.85, 0.03, 0.05), M["green"], shadow=False)
+
+# PACKAGE: the press head (with its piston rods) strokes down over the artifact as the release crate forms.
+ph = Builder("Press head")
+ph.box((0, 0, 0), (1.6, 1.6, 0.6), M["steel"])
+ph.box((0, 0, -0.31), (1.5, 1.5, 0.02), M["violet"])
+for s_ in (-1, 1):
+    ph.cyl((s_ * 0.5, 0, 1.5), 0.1, 2.4, M["steel"], segments=16)
+press_head = instance(ph.mesh(), "Press head", (0, -198.0, 4.2), bevel=0.012)
+PRESS_UP, PRESS_DOWN = 4.2, 2.36
+
+# Deployment: the production dock turns while the release approaches, then six jaws close on the crate and lock.
+dock = bpy.data.objects["Production dock"]
+jaws = []
+for i in range(6):
+    a = 2 * math.pi * i / 6 + math.pi / 6
+    jb = Builder(f"Dock jaw {i}")
+    jb.box((0, 0, 0), (0.26, 0.2, 0.34), M["white_metal"])
+    jb.box((-0.135, 0, 0), (0.015, 0.14, 0.3), M["cyan"])
+    jo = instance(jb.mesh(), f"Dock jaw {i}", (0, 0, 0), rot=(0, 0, a), bevel=0.01)
+    jo.parent = dock
+    jaws.append((jo, a))
+
+for f in range(N_FRAMES):
+    p = keyed(PACKET_KEYS, f)
+    # Picker: a full shuttle every 84 frames; the gripper drops at the rack walls and lifts while travelling.
+    u = math.sin(2 * math.pi * (f + 21) / 84.0)
+    picker_o.location.x = 3.7 * u
+    d = min(1.0, max(0.0, (abs(u) - 0.78) / 0.22))
+    drop = 0.45 + 1.7 * d * d * (3 - 2 * d)
+    hoist_o.scale = (1.0, 1.0, drop)
+    grip_o.location.z = -0.23 - drop - 0.06
+    for o, prop in ((picker_o, "location"), (hoist_o, "scale"), (grip_o, "location")):
+        o.keyframe_insert(prop, frame=f)
+    for kind, ring, dirn in MECH_KEYED:
+        ring.rotation_euler = (math.pi / 2, dirn * f * 0.055, 0.0)
+        ring.keyframe_insert("rotation_euler", frame=f)
+    for arm, base_yaw in ARMS:
+        dy, dx = p.y - arm.location.y, p.x - arm.location.x
+        track = math.atan2(dy, dx) - base_yaw
+        track = (track + math.pi) % (2 * math.pi) - math.pi
+        track = max(-0.95, min(0.95, track))
+        idle = 0.42 * math.sin(f * 0.085 + (0.0 if base_yaw == 0 else 2.1))
+        w = 1.0 - ss(7.0, 15.0, abs(dy))
+        arm.rotation_euler = (0.0, 0.0, base_yaw + idle + (track - idle) * w)
+        arm.keyframe_insert("rotation_euler", frame=f)
+    beam.location.z = 0.45 + 3.45 * tri(f / 34.0)
+    beam.keyframe_insert("location", frame=f)
+    RESULTS_FRONT.outputs[0].default_value = -4.2 + 10.0 * ss(152.0, 168.0, f)
+    RESULTS_FRONT.outputs[0].keyframe_insert("default_value", frame=f)
+    stroke = ss(165.0, 170.0, f) * (1.0 - ss(173.0, 181.0, f))
+    press_head.location.z = PRESS_UP + (PRESS_DOWN - PRESS_UP) * stroke
+    press_head.keyframe_insert("location", frame=f)
+    lock = ss(276.0, 285.0, f)
+    dock.rotation_euler = (math.pi / 2, 0.028 * min(f, 281), 0.0)
+    dock.keyframe_insert("rotation_euler", frame=f)
+    r = 1.18 - 0.55 * lock
+    for jo, a in jaws:
+        jo.location = (r * math.cos(a), r * math.sin(a), 0.0)
+        jo.keyframe_insert("location", frame=f)
 
 # ----------------------------------------------------------------------------------------------
 # Compositor: aerial perspective from the mist pass + restrained bloom.

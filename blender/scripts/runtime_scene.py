@@ -18,7 +18,7 @@ _src = open(os.path.join(HERE, "pipeline_scene.py"), encoding="utf-8").read()
 _cut = _src.rfind("# -----", 0, _src.index("# 0. Display crossing"))
 exec(compile(_src[:_cut], os.path.join(HERE, "pipeline_scene.py"), "exec"))
 
-GENERATOR = "blender/scripts/runtime_scene.py (v1)"
+GENERATOR = "blender/scripts/runtime_scene.py (v5 mechanics)"
 N_FRAMES = 240
 T_START, T_END = 3.97, 7.45          # chapter progress covered (kept in sync with the page timeline)
 scene.frame_start, scene.frame_end = 0, N_FRAMES - 1
@@ -358,7 +358,7 @@ ART = [(0, (0.1, EDGE_Y + 0.3, 3.3)), (8, (-0.05, EDGE_Y + 0.42, 1.95)), (16, (-
        (186, tuple(REC_POS[1] + Vector((0, 2.0, 1.5)))), (204, tuple(DB + Vector((0, 1.0, 12.0)))), (222, tuple(DB + Vector((0, 0.5, 21.0)))),
        (239, tuple(DB + Vector((0, 0.0, 27.5))))]
 CAM = [(0, (0.35, EDGE_Y + 2.3, 1.9)), (12, (0.08, EDGE_Y + 1.2, 1.55)), (20, (-0.02, EDGE_Y + 0.5, 1.38)), (24, (-0.03, EDGE_Y + 0.12, 1.35)),
-       (25, (0.0, 9.0, 1.9)), (34, (0.0, 4.6, 2.0)), (48, (0.8, -12.5, 2.2)), (62, (-0.6, -32.0, 2.4)), (72, (5.5, -45.0, 5.5)),
+       (25, (0.0, 9.0, 1.9)), (34, (0.0, 4.6, 2.0)), (48, (0.8, -12.5, 2.2)), (62, (-0.6, -32.0, 2.4)), (67, (1.2, -40.2, 2.6)), (72, (5.5, -45.0, 5.5)),
        (82, (1.2, -58.5, 2.6)), (92, (-0.8, -71.0, 2.4)), (100, (0.6, -79.0, 2.4)), (110, (-0.6, -89.0, 2.4)), (120, (0.4, -99.0, 2.5)),
        (132, (0.0, -107.0, 3.2)), (140, (0.0, -113.2, 2.6)), (146, (0.3, -115.4, -2.2)), (152, tuple(DB + Vector((4.5, 6.0, 23.0)))),
        (158, tuple(DB + Vector((5.0, 7.5, 16.0)))),
@@ -415,7 +415,7 @@ for f in range(N_FRAMES):
     k_query = ss(126, 132, f) * (1.0 - ss(176, 184, f))
     k_json = ss(178, 188, f)
     pulse_o.location = p
-    kp = max(k_pulse, 0.001) * (0.22 if f < CUT else 1.0)
+    kp = max(k_pulse, 0.001) * (0.22 * (1.0 - 0.62 * ss(15, 22, f)) if f < CUT else 1.0)   # V5: no lens-filling glare at the port
     pulse_o.scale = (kp, 2.6 * kp, kp)
     ahead = seg_keys(ART, min(N_FRAMES - 1, f + 2)) - p
     pulse_o.rotation_euler = (0, 0, math.atan2(-ahead.x, ahead.y) if ahead.length > 1e-4 else 0)
@@ -429,7 +429,7 @@ for f in range(N_FRAMES):
         for prop in ("location", "rotation_euler", "scale"):
             o.keyframe_insert(prop, frame=f)
     pulse_light.location = p
-    pulse_light.data.energy = (12.0 if f < CUT else 120.0) * (k_pulse + k_query) + 40.0 * k_json
+    pulse_light.data.energy = (12.0 * (1.0 - 0.6 * ss(15, 22, f)) if f < CUT else 120.0) * (k_pulse + k_query) + 40.0 * k_json
     pulse_light.data.color = RT_CYAN if f < 176 else (1.0, 0.8, 0.5)
     pulse_light.keyframe_insert("location", frame=f)
     pulse_light.data.keyframe_insert("energy", frame=f)
@@ -450,6 +450,46 @@ for f in range(N_FRAMES):
     rec_objs[1].keyframe_insert("location", frame=f)
     cam_data.dof.aperture_fstop = 2.8 if f < CUT else 5.6
     cam_data.dof.keyframe_insert("aperture_fstop", frame=f)
+
+# ----------------------------------------------------------------------------------------------
+# V5 mechanics: the middleware gates are glass leaves that slide open as the request reaches each stage (and close
+# behind it), and the routing hub's selector sweeps the endpoints until it locks onto /api/catalogue.
+# ----------------------------------------------------------------------------------------------
+GATE_GLASS = glass("Gate glass", (0.70, 0.86, 0.95), alpha=0.18, roughness=0.04)
+gates = []
+for k in range(len(MIDDLEWARE)):
+    gy = -6.0 - k * 6.5
+    leaves = []
+    for s_ in (-1, 1):
+        lb = Builder(f"Gate glass {k} {s_}")
+        lb.box((0, 0, 0), (2.2, 0.035, 2.86), GATE_GLASS)
+        lb.box((0, 0, 1.45), (2.24, 0.06, 0.05), M["white_metal"])
+        lb.box((0, 0, -1.45), (2.24, 0.06, 0.05), M["white_metal"])
+        lb.box((-s_ * 1.1, 0, 0), (0.05, 0.06, 2.95), M["white_metal"])
+        lb.box((-s_ * 1.07, 0.035, 0), (0.015, 0.01, 2.6), M["gate_edge"])
+        leaf = instance(lb.mesh(), f"Gate glass {k} {s_}", (s_ * 1.12, gy - 0.24, 1.6), bevel=0.004, shadow=False)
+        leaves.append((leaf, s_))
+    arrive = next((f for f in range(CUT, N_FRAMES) if seg_keys(ART, f).y <= gy), CUT + 30)
+    gates.append((leaves, arrive))
+
+sel = Builder("Route selector")
+sel.cyl((0, 0, 0.0), 0.55, 0.16, M["gunmetal"], segments=40)
+sel.cyl((0, 0, 0.1), 0.3, 0.06, M["white_metal"], segments=32)
+sel.box((0, -1.85, 0.0), (0.24, 2.6, 0.1), M["white_metal"])
+sel.box((0, -1.85, 0.056), (0.06, 2.5, 0.012), M["cyan"])
+sel.box((0, -3.12, 0.0), (0.42, 0.18, 0.16), M["gunmetal"])
+sel.box((0, -3.215, 0.0), (0.36, 0.01, 0.06), M["cyan"])
+selector = instance(sel.mesh(), "Route selector", (0, HUB_Y, 0.16), bevel=0.01)
+
+for f in range(N_FRAMES):
+    for leaves, arrive in gates:
+        opened = ss(arrive - 9, arrive - 4, f) * (1.0 - ss(arrive + 10, arrive + 16, f))
+        for leaf, s_ in leaves:
+            leaf.location.x = s_ * (1.12 + 2.35 * opened)
+            leaf.keyframe_insert("location", frame=f)
+    sweep = math.radians(62.0) * math.sin(f * 0.13)
+    selector.rotation_euler = (0, 0, sweep * (1.0 - ss(57.0, 67.0, f)))
+    selector.keyframe_insert("rotation_euler", frame=f)
 
 # ----------------------------------------------------------------------------------------------
 # Compositor (same grade as the pipeline): mist haze + restrained bloom.

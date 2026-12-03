@@ -15,17 +15,17 @@ export const metadata = {
   },
 };
 
-// Structured data limited to verifiable facts (CV, November 2026).
+// Structured data limited to verifiable facts (CV, December 2026).
 const STRUCTURED_DATA = {
   "@context": "https://schema.org",
   "@graph": [
     {
       "@type": "Person",
       name: "Prathmesh Pawar",
-      jobTitle: "Software Developer",
+      jobTitle: "Software Engineer",
       email: "mailto:prathmeshwork01@gmail.com",
       address: { "@type": "PostalAddress", addressLocality: "Leicester", addressCountry: "GB" },
-      knowsAbout: ["C#", ".NET", "ASP.NET Core", "SQL Server", "Entity Framework Core", "JavaScript"],
+      knowsAbout: ["C#", ".NET", "ASP.NET MVC", "ASP.NET Core", "REST APIs", "SQL Server", "Entity Framework Core", "JavaScript", "AI-enabled applications"],
       sameAs: ["https://github.com/prathmeeesh", "https://linkedin.com/in/prathmesh-pawar-29b5a7228"],
     },
     { "@type": "WebSite", name: "Prathmesh Pawar — Engineering Observatory", url: "https://prathmesh-portfolio.vercel.app" },

@@ -11,9 +11,9 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const title = "Prathmesh Pawar | Software Developer";
+const title = "Prathmesh Pawar | Software Engineer";
 const description =
-  "C#/.NET software developer with commercial ASP.NET MVC experience, hands-on ASP.NET Core and REST API project work, and interests in AI-enabled applications.";
+  "Software engineer: 2.5+ years of commercial C#/.NET development (ASP.NET MVC, SQL Server), ASP.NET Core and REST API project work, and postgraduate work in applied AI and AI-enabled applications.";
 
 export const metadata = {
   metadataBase: new URL("https://prathmesh-portfolio.vercel.app"),
