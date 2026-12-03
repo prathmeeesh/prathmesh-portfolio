@@ -1,6 +1,7 @@
 const { defineConfig, devices } = require("@playwright/test");
 module.exports = defineConfig({
   testDir: "./tests",
+  testIgnore: 'scene-lab.spec.cjs', // Local-only route: run explicitly with playwright.lab.config.cjs.
   outputDir: "./test-results",
   fullyParallel: false,
   retries: 0,

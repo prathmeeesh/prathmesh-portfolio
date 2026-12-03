@@ -55,3 +55,6 @@ next-env.d.ts
 # Local tooling and generated reports
 /.claude/
 /npm-audit-report.json
+
+# Local recovery copies awaiting the owner's approval (never part of the site or a commit)
+/_to_delete/
