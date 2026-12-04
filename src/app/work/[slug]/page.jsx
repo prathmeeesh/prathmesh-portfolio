@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- Cinematic entry intentionally uses document navigation: Firefox crashed during the equivalent client transition before scene mount. */
 import { notFound } from "next/navigation";
 import { caseStudies } from "../../data/caseStudies";
+import "./study.css";
 export function generateStaticParams(){return Object.keys(caseStudies).map(slug=>({slug}));}
 export async function generateMetadata({params}){
   const {slug}=await params;const item=caseStudies[slug];

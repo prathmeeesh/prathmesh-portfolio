@@ -1,7 +1,7 @@
 import CodeToExperiencePreview from "./code-to-experience/page";
 
 // The homepage is the "From Code to Experience" journey. Title, description and Open Graph come from the root
-// layout ("Prathmesh Pawar | Software Developer"), so the site keeps its existing search identity.
+// layout ("Prathmesh Pawar | Software Engineer").
 // The previous homepage is preserved at /legacy-home (noindex).
 export const metadata = {
   robots: { index: true, follow: true },

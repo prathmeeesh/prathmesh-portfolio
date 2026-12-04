@@ -76,9 +76,65 @@ test('a frame response arriving after disposal cannot refill the blob cache', as
     return {ok: true, blob: () => new Promise(resolve => {resolveBlob = resolve;})};
   }});
   player.wanted = 0;
-  player.onReady = () => {player.wanted = 0;};
+  player.onReady = () => {player.wanted = 0; player.active = true;}; // A visible scene permits background frame fetching.
   await player.load('desktop'); await flush();
   assert.ok(resolveBlob); player.dispose();
   assert.equal(frameSignal.aborted, true); resolveBlob('late-data'); await flush();
   assert.equal(player.blobs.length, 0);
+});
+
+test('frame prefetch waits offscreen and in background, then resumes without losing the target', async () => {
+  let frameRequests=0;
+  const {player}=setup({fetch:async url=>url.endsWith('manifest.json')
+    ? {ok:true,json:async()=>({frames:1,width:10,height:10,tStart:0,tEnd:1})}
+    : (frameRequests++,{ok:true,blob:async()=>'frame'})});
+  await player.load('desktop');await flush();assert.equal(frameRequests,0);
+  player.setSuspended(true);player.seek(0);await flush();assert.equal(frameRequests,0);
+  player.setSuspended(false);await flush();await flush();assert.equal(frameRequests,1);
+  assert.equal(player.wanted,0);player.dispose();
+});
+
+test('balanced cache limits release furthest images and offscreen canvases release their backing store',()=>{
+  const {player,canvas}=setup();let closed=0;prime(player);player.wanted=1;
+  for(let i=0;i<10;i++)player.bitmaps.set(i,{close(){closed++}});
+  player.configure({maxDpr:1,cacheSize:6,decodeWindow:2,concurrency:2});
+  assert.equal(player.bitmaps.size,6);assert.equal(closed,4);assert.equal(player.bitmaps.has(1),true);
+  player.release();assert.equal(closed,10);assert.equal(canvas.width,1);assert.equal(canvas.height,1);
+});
+
+test('decoding leans ahead of the direction of travel and a fallback never runs past the scroll', async () => {
+  const order = [];
+  const {player, draws} = setup({createImageBitmap: async blob => { order.push(blob); return {close() {}}; }});
+  player.manifest = {frames: 30, tStart: 0, tEnd: 29, width: 10, height: 10};
+  player.blobs = Array.from({length: 30}, (_, i) => i);
+  player.active = true; player.decodeWindow = 2; player.cacheSize = 12;
+  const settle = async () => { for (let i = 0; i < 30; i++) await flush(); };
+  player.seek(5); await settle();
+  order.length = 0;
+  player.seek(8); await settle();                       // forward: 9–12 ahead, only 7 behind
+  assert.deepEqual(order, [10, 11, 12]);
+  assert.equal(player.drawn, 8);
+  // Moving forward to 15 with 17 decoded but 15 not yet: the picture advances to 12, never to 17 and back.
+  const pending = [];
+  const slow = setup({createImageBitmap: () => new Promise(resolve => pending.push(resolve))});
+  Object.assign(slow.player, {manifest: player.manifest, blobs: player.blobs, active: true, decodeWindow: 2, cacheSize: 12});
+  for (const f of [8, 12, 17]) slow.player.bitmaps.set(f, {close() {}});
+  slow.player.seek(8);
+  slow.player.seek(15);
+  assert.equal(slow.player.drawn, 12);
+  assert.equal(slow.player.dir, 1);
+  slow.player.seek(10);                                 // reverse: direction flips immediately
+  assert.equal(slow.player.dir, -1);
+  assert.ok(draws.length > 0);
+  slow.player.dispose(); player.dispose();
+});
+
+test('film cross-fades keep the outgoing film opaque underneath, in both directions', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/app/components/code-to-experience/pipeline.js'), 'utf8').replace(/export /g, '');
+  const sandbox = {window: {}}; vm.createContext(sandbox);
+  const layered = vm.runInContext(source + '\nlayeredOpacities;', sandbox);
+  assert.deepEqual(Array.from(layered([1, 0, 0])), [1, 0, 0]);
+  assert.deepEqual(Array.from(layered([0.4, 0.6, 0])), [1, 0.6, 0]);           // mid-dissolve: no black shows through
+  assert.deepEqual(Array.from(layered([0.4, 0.6, 0], [true, false, true])), [0.4, 0.6, 0]);   // incoming without a picture
+  assert.deepEqual(Array.from(layered([0, 0.3, 0.7])), [0, 1, 0.7]);
 });

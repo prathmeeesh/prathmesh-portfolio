@@ -14,7 +14,7 @@ _src = open(os.path.join(HERE, "pipeline_scene.py"), encoding="utf-8").read()
 _cut = _src.rfind("# -----", 0, _src.index("# 0. Display crossing"))
 exec(compile(_src[:_cut], os.path.join(HERE, "pipeline_scene.py"), "exec"))
 
-GENERATOR = "blender/scripts/library_scene.py (v1.1 reader detail)"
+GENERATOR = "blender/scripts/library_scene.py (v5 daylight and dust)"
 N_FRAMES = 150
 T_START, T_END = 7.62, 8.85
 scene.frame_start, scene.frame_end = 0, N_FRAMES - 1
@@ -354,6 +354,42 @@ for f in range(N_FRAMES):
     focus.location = keyed(FOCUS, f)
     for o in (camera, target, focus):
         o.keyframe_insert("location", frame=f)
+
+# ----------------------------------------------------------------------------------------------
+# V5 environment: dust drifting through the window light, and the daylight itself shifting slowly as clouds pass.
+# ----------------------------------------------------------------------------------------------
+import random as _random
+MOTE = principled("Dust mote", (0.9, 0.82, 0.7), roughness=0.6, emission=(1.0, 0.84, 0.62), strength=0.8)
+SUN_DIR_IN = Vector((0.82, -0.25, -0.5)).normalized()
+mote_clouds = []
+_rng = _random.Random(7)
+for k, (cy, w) in enumerate(WIN[:3]):
+    mb = Builder(f"Dust {k}")
+    for i in range(150):
+        t = _rng.uniform(0.6, 6.5)                                   # along the beam from the window
+        start = Vector((-RX + 0.2, cy + _rng.uniform(-w / 2, w / 2), _rng.uniform(1.2, RH - 1.2)))
+        q = start + SUN_DIR_IN * t + Vector((0, _rng.uniform(-0.3, 0.3), _rng.uniform(-0.3, 0.3)))
+        if q.z < 0.3:
+            continue
+        mb.sphere(tuple(q - Vector((-RX + 3.0, cy, 2.4))), _rng.uniform(0.006, 0.014), MOTE, segs=6)
+    cloud = instance(mb.mesh(), f"Dust {k}", (-RX + 3.0, cy, 2.4), shadow=False)
+    mote_clouds.append((cloud, _rng.uniform(0, 6.28), _rng.choice((-1, 1))))
+window_sun = bpy.data.objects["Window sun"]
+fills = [o for o in bpy.data.objects if o.name.startswith("Window fill")]
+sun_base = window_sun.data.energy
+fill_base = [o.data.energy for o in fills]
+for f in range(N_FRAMES):
+    for cloud, ph, dirn in mote_clouds:
+        cloud.location.z = 2.4 + 0.18 * math.sin(f * 0.021 + ph) + f * 0.0011
+        cloud.rotation_euler = (0.0, 0.0, dirn * f * 0.0005)
+        cloud.keyframe_insert("location", frame=f)
+        cloud.keyframe_insert("rotation_euler", frame=f)
+    shade = 0.86 + 0.14 * (0.5 + 0.5 * math.sin(f * 0.045 + 1.1)) * (0.6 + 0.4 * math.sin(f * 0.017))
+    window_sun.data.energy = sun_base * shade
+    window_sun.data.keyframe_insert("energy", frame=f)
+    for o, e in zip(fills, fill_base):
+        o.data.energy = e * (0.92 + 0.08 * shade)
+        o.data.keyframe_insert("energy", frame=f)
 
 scene.use_nodes = True
 tree = scene.node_tree

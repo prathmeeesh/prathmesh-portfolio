@@ -39,6 +39,7 @@ export const TIMELINE = {
   label: [1.08, 1.12],
   travel: [1.16, HANDOFF_START + 0.02],
   ideExit: [1.3, 1.58], // camera pushes through the editor as the packet leaves
+  ideFade: [1.5, 1.63], // …and the editor dissolves only while the rendered dive fades in beneath it (no dark gap)
   pixelsExit: [1.36, 1.6], // …and the editor dissolves into its sub-pixels, where the rendered dive takes over
   world: [1.2, 1.6],
   dim: [3.9, 4.2], // reading plate while the runtime and library films play behind chapter copy…
@@ -116,18 +117,19 @@ export function measureOpening({ photo, img, screen, token, packetLabel }, vw, v
   return { frame, quad, S, focus, full, base, hold: hold ?? full, anchor, tokenRect, compact };
 }
 
-// Scene table. `start`/`end` document the active range; seek() always runs so state outside
-// the range is reset deterministically (e.g. after a chapter jump).
+// Scene table. `start`/`end` document the visible range. Scenes with an `active` range are only sought while
+// progress is inside it, plus once on the way out (or after any jump), so the state they leave is the
+// deterministic state for that progress; scenes without one run on every render.
 export const OPENING_SCENES = [
   {
-    id: "hero-copy", start: 0, end: 0.26,
+    id: "hero-copy", start: 0, end: 0.26, active: [0, 0.3],
     seek(t, { refs, geo }) {
       if (!refs.heroCopy) return;
       refs.heroCopy.style.opacity = String(1 - smooth(...(geo?.compact ? TIMELINE.heroFadeCompact : TIMELINE.heroFade), t));
     },
   },
   {
-    id: "photo-dolly", start: 0, end: 0.6,
+    id: "photo-dolly", start: 0, end: 0.6, active: [0, 0.66],
     seek(t, { refs, geo, state }) {
       const photo = refs.photo;
       if (!photo || !geo) return;
@@ -142,7 +144,7 @@ export const OPENING_SCENES = [
     },
   },
   {
-    id: "display-handoff", start: 0.06, end: 1.62,
+    id: "display-handoff", start: 0.06, end: 1.62, active: [0, 1.9],
     seek(t, { refs, geo, state }) {
       const el = refs.screen;
       if (!el || !geo) return;
@@ -162,7 +164,7 @@ export const OPENING_SCENES = [
       const gone = t > HANDOFF_END + 0.05;
       el.style.visibility = gone ? "hidden" : "visible";
       if (gone) { el.style.opacity = "0"; return; }
-      const s = state.scale ?? 1;
+      const s = state.scale ?? Math.pow(geo.S, smooth(...TIMELINE.zoom, t));   // photo-dolly may be idle (past its range)
       const tracked = geo.quad.map(([x, y]) => [geo.focus[0] + s * (x - geo.focus[0]), geo.focus[1] + s * (y - geo.focus[1])]);
       // Camera entry: a brief push past the glass (the bezel leaves the frame, the sub-pixels rush past), then the
       // editor settles exactly full-bleed. sin() of a clamped ramp: deterministic and zero outside the window.
@@ -191,7 +193,7 @@ export const OPENING_SCENES = [
         refs.glassBand.style.opacity = Math.sin(Math.PI * g).toFixed(3);
         refs.glassBand.style.transform = `translateX(${(-60 + 320 * g).toFixed(1)}%) skewX(-18deg)`;
       }
-      el.style.opacity = (smooth(...TIMELINE.screenOn, t) * (1 - smooth(...TIMELINE.ideExit, t))).toFixed(3);
+      el.style.opacity = (smooth(...TIMELINE.screenOn, t) * (1 - smooth(...TIMELINE.ideFade, t))).toFixed(3);
       state.editorScale = (dest[1][0] - dest[0][0]) / geo.base.w;
       if (geo.tokenRect) {
         // Token box on screen, from the same homography as the editor (no layout read-back).
@@ -205,13 +207,13 @@ export const OPENING_SCENES = [
     },
   },
   {
-    id: "source-caption", start: 0.8, end: 0.95,
+    id: "source-caption", start: 0.8, end: 0.95, active: [0.75, 1.3],
     seek(t, { refs }) {
       if (refs.sourceCopy) refs.sourceCopy.style.opacity = (smooth(...TIMELINE.caption, t) * (1 - smooth(...TIMELINE.captionOut, t))).toFixed(3);
     },
   },
   {
-    id: "pulse-and-packet", start: TIMELINE.pulse[0], end: HANDOFF_END,
+    id: "pulse-and-packet", start: TIMELINE.pulse[0], end: HANDOFF_END, active: [0.9, 1.9],
     seek(t, { refs, state, vw, vh, sequence }) {
       const tokenBox = state.tokenBox;
       const { token, packet, packetLabel, packetCore, packetRing } = refs;
@@ -271,7 +273,7 @@ export const OPENING_SCENES = [
     },
   },
   {
-    id: "frontend-assembly", start: TIMELINE.assembly[0], end: TIMELINE.assembly[1],
+    id: "frontend-assembly", start: TIMELINE.assembly[0], end: TIMELINE.assembly[1], active: [6.7, 7.25],
     seek(t, { refs }) {
       // JSON lines resolve into the catalogue UI (CSS reads --assembly); without motion it is simply assembled.
       const a = refs.reducedMotion ? 1 : smooth(...TIMELINE.assembly, t);
@@ -296,3 +298,14 @@ export const OPENING_SCENES = [
     },
   },
 ];
+
+// Runs the scenes that matter at progress t (see the table note). `memo` keeps, per scene, which side of its active
+// range the last render was on (-1 before, 0 inside, 1 after): a scene runs inside its range and whenever the side
+// changes, so a jump across or out of the range still leaves that scene's state for the new progress.
+export function seekScenes(t, ctx, memo) {
+  for (const scene of OPENING_SCENES) {
+    const side = !scene.active ? 0 : t < scene.active[0] ? -1 : t > scene.active[1] ? 1 : 0;
+    if (side === 0 || memo.get(scene) !== side) scene.seek(t, ctx);
+    memo.set(scene, side);
+  }
+}
