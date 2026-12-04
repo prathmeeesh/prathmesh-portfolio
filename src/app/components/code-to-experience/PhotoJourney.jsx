@@ -6,10 +6,12 @@ import AmbientStudio, { AmbientActivity } from "./AmbientStudio";
 import { LIVING_STUDIO } from "./environments/scenes";
 import { createLivingStudio } from "./livingStudio";
 import { probeQuality } from "./quality";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createAmbientScene } from "./ambientScene";
 import { createSceneAnchors } from "./sceneAnchors";
 import { createFilmScheduler } from "./filmScheduler";
+import { chooseFilmVariant } from "./filmTier";
+import { PREFERENCES_KEY, parsePreferences, preferenceStorage, writePreferences } from "./preferences";
 import { CHAPTERS, FOLIO_API, FOLIO_CATEGORIES, searchCatalogue } from "./data";
 import { TIMELINE, clamp, measureOpening, seekScenes, smooth } from "./opening";
 import { SEQUENCES, SequencePlayer, layeredOpacities, sequenceActive, sequenceOpacity } from "./pipeline";
@@ -165,6 +167,10 @@ function Catalogue() {
   </div>;
 }
 
+// Remembered preferences as an external store (another tab changing them updates this one too).
+const subscribePreferences = onChange => { window.addEventListener("storage", onChange); return () => window.removeEventListener("storage", onChange); };
+const readStoredPreferences = () => { try { return preferenceStorage()?.getItem(PREFERENCES_KEY) ?? null; } catch { return null; } };
+
 // Chapter content is static: memoised so a chapter change (rail highlight, announcer) never re-renders
 // the whole page. Measured: those re-renders caused 0.2–0.6 s long tasks at chapter boundaries.
 const ChapterSections = memo(function ChapterSections({ heroCopyRef, sourceCopyRef }) {
@@ -254,11 +260,17 @@ export default function PhotoJourney() {
   const [active, setActive] = useState(0);
   const [reduced, setReduced] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [quality, setQuality] = useState("auto");
-  const [experience, setExperience] = useState("balanced");
+  // Experience and quality: this visit's choice, else the visitor's remembered choice (read from storage as an external
+  // store, so the server render and hydration use the defaults and the stored values apply right after), else the
+  // defaults Balanced + Automatic.
+  const storedRaw = useSyncExternalStore(subscribePreferences, readStoredPreferences, () => null);
+  const stored = useMemo(() => parsePreferences(storedRaw), [storedRaw]);
+  const [chosen, setChosen] = useState({});
+  const experience = chosen.experience ?? stored?.experience ?? "balanced";
+  const quality = chosen.quality ?? stored?.quality ?? "auto";
   const [ambientEnabled, setAmbientEnabled] = useState(true);
   const [automaticQuality, setAutomaticQuality] = useState('low');
-  const preferencesRef = useRef({ experience: "balanced", quality: "auto" });
+  const preferencesRef = useRef({ experience: "balanced", choice: "auto", quality: "auto" });
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -344,33 +356,32 @@ export default function PhotoJourney() {
       player: new SequencePlayer(canvases[seq.scene], { base: `/cinematic/${seq.scene}` }),
     })) : [];
     const player = films.find(film => film.seq.scene === "pipeline")?.player ?? null;
-    // Film tier: native 1920×1080 (portrait 720×1280) masters where the screen shows more pixels than the base frames
-    // carry and the device and connection can afford them; otherwise the base 1280×720 (540×960) frames, which are
-    // downscaled from the same masters. `window.__cteFilmTier` ("base" | "hd") pins a tier for measurements.
-    const sequenceVariant = () => {
-      const portrait = window.innerWidth <= 800;
-      const base = portrait ? "mobile" : "desktop";
-      const pinned = window.__cteFilmTier;
-      if (pinned === "base" || pinned === "hd") return pinned === "hd" ? `${base}-hd` : base;
-      const { experience, quality } = preferencesRef.current;
-      if (quality === "low" || (quality === "auto" && experience === "balanced")) return base;
-      const roomy = (navigator.hardwareConcurrency || 4) >= 8 && (navigator.deviceMemory ?? 8) >= 8;
-      if (navigator.connection?.saveData || (!roomy && quality !== "high")) return base;
-      const [w, h] = portrait ? [540, 960] : [1280, 720];
-      const cover = Math.max(window.innerWidth / w, window.innerHeight / h) * Math.min(2, window.devicePixelRatio || 1);
-      return cover > 1.05 ? `${base}-hd` : base;
+    // Film tier (filmTier.js): Balanced + Automatic keeps the standard frames; Cinematic prefers the native HD masters
+    // where the screen benefits; High always asks for them; Light and data saving keep the standard frames. It is
+    // re-evaluated whenever the visitor changes Experience or quality, and on resize. `window.__cteFilmTier`
+    // ("base" | "hd") pins a tier for measurements.
+    const sequenceVariant = film => {
+      const { experience, choice } = preferencesRef.current;
+      return chooseFilmVariant({
+        scene: film.seq.scene, portrait: window.innerWidth <= 800, experience, quality: choice,
+        saveData: Boolean(navigator.connection?.saveData), cores: navigator.hardwareConcurrency || 4, memory: navigator.deviceMemory ?? 8,
+        viewport: { w: window.innerWidth, h: window.innerHeight }, dpr: window.devicePixelRatio || 1, pinned: window.__cteFilmTier ?? null,
+      });
     };
+    // Loads a film, or switches an already loaded one to the variant the current preferences call for. A loaded film
+    // switches in place (SequencePlayer.switchVariant): its picture, frame and the scroll position are kept until the
+    // new variant's frame is drawn. An HD tier that fails to load falls back to the standard frames (same camera,
+    // surfaces and light maps) and is not asked for again on this page.
     const loadFilm = film => {
       film.since ??= performance.now();
-      const wanted = sequenceVariant();
+      const wanted = sequenceVariant(film);
       const variant = film.noHd ? wanted.replace(/-hd$/, "") : wanted;
-      return film.player.load(variant).catch(error => {
-        // A film without an HD tier here (not rendered or unavailable) uses its base frames: same camera, surfaces
-        // and light maps. Remembered, so later re-measures do not ask for the missing tier again.
+      const go = v => (film.player.manifest ? film.player.switchVariant(v) : film.player.load(v));
+      return go(variant).catch(error => {
         if (!variant.endsWith("-hd")) throw error;
         film.noHd = true;
-        return film.player.load(variant.slice(0, -3));
-      }).catch(() => { film.failed = true; schedule(render); /* the film is skipped; the page stays complete */ });
+        return go(variant.slice(0, -3));
+      }).catch(() => { if (!film.player.manifest) { film.failed = true; schedule(render); } /* the film is skipped; the page stays complete */ });
     };
     const pipelineFilm = films.find(film => film.seq.scene === "pipeline");
     // The WebGL world is only the fallback: it is allocated when the pipeline film cannot carry the hand-off (no films,
@@ -695,7 +706,9 @@ export default function PhotoJourney() {
       schedule(render);
     };
     motionMedia.addEventListener('change', onMotionPreference);
-    window.addEventListener('cte:settings', render);
+    // Experience or quality changed: films already playing switch tier in place; the decode budget follows in render.
+    const onSettings = () => { for (const film of films) if (film.wanted) loadFilm(film); render(); };
+    window.addEventListener('cte:settings', onSettings);
     Promise.all([import("gsap"), import("gsap/ScrollTrigger")]).then(([g, s]) => {
       if (disposed) return;
       const ScrollTrigger = s.ScrollTrigger;
@@ -732,7 +745,7 @@ export default function PhotoJourney() {
       window.removeEventListener("popstate", onPop);
       document.removeEventListener('visibilitychange', onVisibility);
       motionMedia.removeEventListener('change', onMotionPreference);
-      window.removeEventListener('cte:settings', render);
+      window.removeEventListener('cte:settings', onSettings);
       window.removeEventListener("load", onSettled);
       window.removeEventListener("pageshow", onSettled);
       trigger?.kill();
@@ -749,7 +762,7 @@ export default function PhotoJourney() {
     return probeQuality(setAutomaticQuality);
   },[experience,quality,reduced]);
   useEffect(() => {
-    preferencesRef.current = { experience, quality: quality==='auto'&&experience==='cinematic'?automaticQuality:quality };
+    preferencesRef.current = { experience, choice: quality, quality: quality==='auto'&&experience==='cinematic'?automaticQuality:quality };
   }, [experience, quality, automaticQuality]);
   // Measured caps apply on the next user-driven render; the probe must not redraw an idle film.
   useEffect(() => { window.dispatchEvent(new Event('cte:settings')); }, [experience, quality]);
@@ -768,8 +781,9 @@ export default function PhotoJourney() {
       // A document boundary releases the cinematic runtime; Quick View must not inherit its GPU resources.
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign('/quick');
-    } else setExperience(event.target.value);
+    } else { const value = event.target.value; setChosen(c => ({ ...c, experience: value })); writePreferences(preferenceStorage(), { experience: value }); }
   };
+  const selectQuality = (event) => { const value = event.target.value; setChosen(c => ({ ...c, quality: value })); writePreferences(preferenceStorage(), { quality: value }); };
 
   return <div className="cte-site" data-testid="code-to-experience" data-studio-live="false" data-ambient-scene="0" data-ambient-running="false" data-ambient-enabled={String(ambientEnabled)} data-motion={paused ? "paused" : "running"} data-experience={experience}>
     <a className="cte-skip" href="#work">Skip the film — go to projects</a>
@@ -826,7 +840,7 @@ export default function PhotoJourney() {
       <div className="cte-tools">
         <details className="cte-experience-controls"><summary>Experience</summary><div className="cte-display-panel">
           <label>Experience mode<select aria-label="Experience mode" value={experience} onChange={selectExperience}><option value="balanced">Balanced</option><option value="cinematic">Cinematic</option><option value="quick">Quick View</option></select></label>
-          <label>Rendering quality<select aria-label="3D rendering quality" value={quality} onChange={e=>setQuality(e.target.value)}><option value="auto">Automatic</option><option value="low">Light</option><option value="high">High</option></select></label>
+          <label>Rendering quality<select aria-label="3D rendering quality" value={quality} onChange={selectQuality}><option value="auto">Automatic</option><option value="low">Light</option><option value="high">High</option></select></label>
           <label className="cte-ambient-toggle"><input type="checkbox" checked={ambientEnabled} onChange={e=>setAmbientEnabled(e.target.checked)} /> Living studio &amp; ambient effects</label>
           <p id="cte-motion-help">Pause Motion stops the living studio, ambient effects and the 3D fallback. Your scrolling still controls film playback. Reduced motion removes both.</p>
           <a href="/quick">Open lightweight Quick View ↗</a>

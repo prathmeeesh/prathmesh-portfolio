@@ -89,7 +89,8 @@ export function createSceneAnchors(container, { onReady } = {}) {
   let disposed = false;
 
   const load = (scene, player) => {
-    const key = `${player.base}/${player.variant}`;
+    // Both tiers of a film share one camera and one set of surfaces: switching HD ⇄ standard keeps the layer.
+    const key = `${player.base}/${player.variant.replace(/-hd$/, "")}`;
     const entry = films.get(scene);
     if (entry?.key === key) return entry;
     entry?.layer.remove();
@@ -99,8 +100,7 @@ export function createSceneAnchors(container, { onReady } = {}) {
     container.appendChild(layer);
     const next = { key, layer, items: [], data: null, last: "" };
     films.set(scene, next);
-    // The HD tier shares the base frames' camera and aspect, so both tiers use the base folder's surfaces.
-    fetch(`${player.base}/${player.variant.replace(/-hd$/, "")}/anchors.json`).then(res => (res.ok ? res.json() : null)).then(data => {
+    fetch(`${key}/anchors.json`).then(res => (res.ok ? res.json() : null)).then(data => {
       if (disposed || films.get(scene) !== next || !data?.anchors) return;
       next.data = data;
       for (const anchor of data.anchors) {
