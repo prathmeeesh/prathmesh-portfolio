@@ -45,6 +45,9 @@ export class SequencePlayer {
     this.wanted = -1;
     this.dir = 1;          // direction of travel: decoding and fetching lean ahead of the playhead
     this.drawn = -1;
+    this.stale = false;    // the picture on the canvas belongs to the previous variant (kept until the new one draws)
+    this.switchSeq = 0;
+    this.switchController = null;
     this.size = { w: 0, h: 0, dpr: 1 };
     this.disposed = false;
     this.onReady = null;
@@ -73,8 +76,14 @@ export class SequencePlayer {
   // True once a frame is on the canvas (resizing or releasing clears it): a film is never shown blank.
   get hasPicture() { return this.drawn >= 0; }
 
+  // How far the picture on screen is from the wanted frame. A picture kept from the previous variant counts as no
+  // picture of this variant at all, so every frame of the new variant is closer and replaces it.
+  shownDistance() { return this.stale || this.drawn < 0 ? Infinity : Math.abs(this.drawn - this.wanted); }
+
   async load(variant) {
     if (this.variant === variant || this.disposed) return;
+    this.switchSeq += 1;                 // supersedes a variant switch still waiting for its manifest
+    this.switchController?.abort();
     this.variant = variant;
     this.reset();
     const epoch = this.epoch;
@@ -91,7 +100,7 @@ export class SequencePlayer {
     this.fetchAll(variant, epoch, signal);
   }
 
-  reset() {
+  reset(keepPicture = false) {
     this.epoch += 1;
     this.decodeEpoch += 1;
     this.controller?.abort();
@@ -105,11 +114,47 @@ export class SequencePlayer {
     this.bitmaps.clear();
     this.blobs = [];
     this.manifest = null;
-    this.drawn = -1;
     this.wanted = -1;
-    delete this.canvas.dataset.frame;
     delete this.canvas.dataset.loaded;
     delete this.canvas.dataset.frames;
+    if (keepPicture && this.drawn >= 0) { this.stale = true; return; }
+    this.drawn = -1;
+    this.stale = false;
+    delete this.canvas.dataset.frame;
+  }
+
+  // Changes tier (HD ⇄ standard) or orientation without a blank canvas or a reset scroll position: the current picture
+  // stays on screen until the new variant's frame for the same position is decoded and drawn. Only one variant's frames
+  // are ever held (the previous ones are released when the new manifest arrives); a response for a superseded request
+  // is dropped; if the new manifest cannot be loaded the current variant simply stays.
+  async switchVariant(variant) {
+    if (this.disposed || this.variant === variant) return;
+    if (!this.manifest) return this.load(variant);
+    const seq = ++this.switchSeq;
+    this.switchController?.abort();
+    const controller = new AbortController();
+    this.switchController = controller;
+    let manifest;
+    try {
+      const res = await fetch(`${this.base}/${variant}/manifest.json`, { signal: controller.signal });
+      if (!res.ok) throw new Error(`manifest ${res.status}`);
+      manifest = await res.json();
+    } catch (error) {
+      if (this.disposed || seq !== this.switchSeq) return;
+      throw error;
+    }
+    if (this.disposed || seq !== this.switchSeq) return;
+    const { active, wanted } = this;
+    this.reset(true);
+    this.variant = variant;
+    this.manifest = manifest;
+    this.blobs = new Array(manifest.frames).fill(null);
+    this.canvas.dataset.frames = String(manifest.frames);
+    this.controller = new AbortController();
+    this.active = active;
+    this.onReady?.();
+    this.fetchAll(variant, this.epoch, this.controller.signal);
+    if (active && wanted >= 0) this.request(Math.min(wanted, manifest.frames - 1));
   }
 
   // Keyframes first (every 32, 16, 8 … frames) so any scroll position has a nearby frame quickly.
@@ -164,7 +209,7 @@ export class SequencePlayer {
           if (this.disposed || this.epoch !== epoch) return;
           this.blobs[f] = blob;
           // A newly arrived frame may be closer to the wanted one than what is on screen.
-          if (this.active && Math.abs(f - this.wanted) < Math.abs(this.drawn - this.wanted)) this.request(this.wanted);
+          if (this.active && Math.abs(f - this.wanted) < this.shownDistance()) this.request(this.wanted);
         } catch { /* network hiccup: the nearest available frame keeps showing */ }
         finally { this.inflight -= 1; this.canvas.dataset.inflight = String(this.inflight); }
       }
@@ -192,7 +237,8 @@ export class SequencePlayer {
   resize(vw, vh) {
     const w = this.manifest?.width ?? 1, h = this.manifest?.height ?? 1;
     if (this.size.w !== vw || this.size.h !== vh) this.size = { w: vw, h: vh, dpr: 1 };
-    if (this.canvas.width !== w || this.canvas.height !== h) {
+    // A picture kept across a variant switch is not cleared here: draw() resizes the canvas with the first new frame.
+    if (!this.stale && (this.canvas.width !== w || this.canvas.height !== h)) {
       this.canvas.width = w;
       this.canvas.height = h;
       this.drawn = -1;
@@ -237,7 +283,7 @@ export class SequencePlayer {
         for (const f of this.bitmaps.keys()) if (f >= lo && f <= hi && (fallback < 0 || Math.abs(f - frame) < Math.abs(fallback - frame))) fallback = f;
       }
       if (fallback < 0) fallback = this.nearest(frame, f => this.bitmaps.has(f));
-      if (fallback >= 0 && fallback !== this.drawn) this.draw(fallback);
+      if (fallback >= 0 && (fallback !== this.drawn || this.stale)) this.draw(fallback);
       this.decode(frame);
     }
     // Pre-decode ahead of the playhead (and a little behind, for a quick reverse). Only two decodes run at once, so
@@ -272,7 +318,7 @@ export class SequencePlayer {
         this.bitmaps.get(worst)?.close?.();
         this.bitmaps.delete(worst);
       }
-      if (frame === this.wanted || Math.abs(frame - this.wanted) < Math.abs(this.drawn - this.wanted)) this.draw(frame);
+      if (frame === this.wanted || Math.abs(frame - this.wanted) < this.shownDistance()) this.draw(frame);
     } catch {
       if (ticket.epoch === this.epoch) this.failedFrames.add(frame);
       // Keep the last valid picture or HTML fallback; malformed images must not reject unhandled.
@@ -285,8 +331,12 @@ export class SequencePlayer {
 
   draw(frame) {
     const bmp = this.bitmaps.get(frame);
-    if (!bmp || frame === this.drawn) return;
+    if (!bmp || (frame === this.drawn && !this.stale)) return;
+    // Resizing clears the canvas, so it happens in the same task as the draw that replaces the picture (no blank frame).
+    const { width, height } = this.manifest ?? {};
+    if (width && (this.canvas.width !== width || this.canvas.height !== height)) { this.canvas.width = width; this.canvas.height = height; }
     this.ctx.drawImage(bmp, 0, 0, this.canvas.width, this.canvas.height);
+    this.stale = false;
     const first = this.drawn < 0;
     this.drawn = frame;
     if (first) this.onFirstPicture?.();
@@ -304,12 +354,14 @@ export class SequencePlayer {
     for (const bmp of this.bitmaps.values()) bmp.close?.();
     this.bitmaps.clear();
     this.drawn = -1;
+    this.stale = false;
     this.canvas.width = this.canvas.height = 1;
     this.size = { w: 0, h: 0, dpr: 1 };
   }
 
   dispose() {
     this.disposed = true;
+    this.switchController?.abort();
     this.onReady = null;
     this.onFirstPicture = null;
     this.onDraw = null;

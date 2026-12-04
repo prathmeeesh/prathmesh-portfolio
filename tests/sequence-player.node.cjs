@@ -138,3 +138,55 @@ test('film cross-fades keep the outgoing film opaque underneath, in both directi
   assert.deepEqual(Array.from(layered([0.4, 0.6, 0], [true, false, true])), [0.4, 0.6, 0]);   // incoming without a picture
   assert.deepEqual(Array.from(layered([0, 0.3, 0.7])), [0, 1, 0.7]);
 });
+
+const tiers = url => url.endsWith('manifest.json')
+  ? Promise.resolve({ ok: true, json: async () => ({ frames: 3, tStart: 0, tEnd: 2, width: url.includes('-hd') ? 20 : 10, height: url.includes('-hd') ? 20 : 10 }) })
+  : new Promise(() => {});
+
+test('switching tier keeps the current picture and frame until the new tier draws that frame, at its own size', async () => {
+  const { player, canvas, draws } = setup({ fetch: tiers });
+  await player.load('desktop');
+  player.resize(100, 100);
+  player.active = true; player.bitmaps.set(1, { close() {} }); player.wanted = 1; player.draw(1);
+  assert.equal(canvas.width, 10); assert.equal(player.drawn, 1);
+  await player.switchVariant('desktop-hd');
+  assert.equal(player.variant, 'desktop-hd'); assert.equal(player.manifest.width, 20);
+  assert.equal(player.hasPicture, true); assert.equal(player.drawn, 1); assert.equal(canvas.dataset.frame, '1');
+  player.resize(100, 100);
+  assert.equal(canvas.width, 10, 'the kept picture is not cleared by a resize');
+  assert.equal(player.bitmaps.size, 0, 'the previous tier\'s decoded frames are released');
+  player.bitmaps.set(1, { close() {} }); player.draw(1);
+  assert.equal(canvas.width, 20); assert.equal(canvas.height, 20); assert.equal(draws.length, 2);
+  player.dispose();
+});
+
+test('a superseded tier switch never replaces the newer choice, and a failed one leaves the current tier', async () => {
+  let release;
+  const fetch = url => (url.includes('/desktop-hd/') ? new Promise(resolve => { release = () => resolve({ ok: true, json: async () => ({ frames: 3, width: 20, height: 20 }) }); }) : tiers(url));
+  const { player } = setup({ fetch });
+  await player.load('desktop');
+  player.active = true; player.bitmaps.set(0, { close() {} }); player.wanted = 0; player.draw(0);
+  const first = player.switchVariant('desktop-hd');
+  await player.switchVariant('mobile');
+  release(); await first;
+  assert.equal(player.variant, 'mobile'); assert.equal(player.manifest.width, 10);
+  const failing = setup({ fetch: url => (url.includes('-hd') ? Promise.resolve({ ok: false, status: 404 }) : tiers(url)) });
+  await failing.player.load('desktop');
+  failing.player.active = true; failing.player.bitmaps.set(2, { close() {} }); failing.player.wanted = 2; failing.player.draw(2);
+  await assert.rejects(failing.player.switchVariant('desktop-hd'));
+  assert.equal(failing.player.variant, 'desktop'); assert.equal(failing.player.drawn, 2); assert.equal(failing.player.manifest.width, 10);
+  player.dispose(); failing.player.dispose();
+});
+
+test('after a tier switch the wanted frame is fetched, decoded and drawn by the normal path, though its index is already shown', async () => {
+  const fetch = url => (url.endsWith('manifest.json') ? tiers(url) : (url.includes('-hd/') ? Promise.resolve({ ok: true, blob: async () => 'hd frame' }) : new Promise(() => {})));
+  const { player, canvas } = setup({ fetch });
+  await player.load('desktop');
+  player.resize(100, 100);
+  player.active = true; player.bitmaps.set(1, { close() {} }); player.wanted = 1; player.draw(1);
+  await player.switchVariant('desktop-hd');
+  for (let i = 0; i < 40 && canvas.width !== 20; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(canvas.width, 20, 'the HD frame replaced the kept picture');
+  assert.equal(player.drawn, 1); assert.equal(player.hasPicture, true);
+  player.dispose();
+});
