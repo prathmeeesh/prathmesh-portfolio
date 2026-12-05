@@ -245,7 +245,7 @@ async function runBackup(root, log) {
     ["artifacts/code-to-experience-transition", "Visual-QA/code-to-experience-transition", "recording"],
     ["artifacts/m4-evidence", "Visual-QA/m4-evidence"],
     ["artifacts/comparison-m3-m4", "Visual-QA/comparison-m3-m4"],
-    ["artifacts/claude-review", "Visual-QA/claude-review"],
+    ["artifacts/local-review", "Visual-QA/local-review"],
     ["artifacts/visual-review", "Visual-QA/visual-review"],
     ["artifacts/code-to-experience-review", "Visual-QA/code-to-experience-review"],
     ["artifacts/chapter01-before", "Visual-QA/chapter01-before"],

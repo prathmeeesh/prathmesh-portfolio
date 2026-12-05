@@ -2,7 +2,7 @@
 
 ## Scope and preservation
 
-Continue the existing Next.js 16 / React 19 portfolio. Original checkout and production remain untouched. This managed worktree starts at bcadc1ac705d27fce37a9700ae20072ce9d9f4c9; preserve the Folio content and public/source distinction from draft PR #1 at 41d92effe037b51c5743b6482ab83e560e90dc9f. No merge, push or deployment is authorised.
+Continue the existing Next.js 16 / React 19 portfolio. Original checkout and production remain untouched. The redesign starts from commit bcadc1ac705d27fce37a9700ae20072ce9d9f4c9; preserve the Folio content and public/source distinction from draft PR #1 at 41d92effe037b51c5743b6482ab83e560e90dc9f. No merge, push or deployment is authorised.
 
 ## Audit
 

@@ -3,7 +3,7 @@
 Preview route: `/code-to-experience` (noindex). `/`, `/luminous-world`, V2 and the CV are untouched.
 Branch `feature/scroll-code-cinema`. Nothing has been committed, pushed or deployed.
 
-## Milestone 1 — photo → laptop → IDE → code packet (stage 2 of the master prompt)
+## Milestone 1 — photo → laptop → IDE → code packet
 
 ### What changed
 
@@ -42,7 +42,7 @@ The source wall of the placeholder WebGL `SourceChamber` is angled off-axis so i
 - `tests/code-to-experience.spec.cjs` — new transition contract test (overlay inside the photo frame at t = 0.2, ≥ 70 % viewport width inside the screen, dock swap, packet lifecycle, deterministic rewind) and hero recruiter test added. Results are in the session notes below.
 - Screenshot QA: `node Scripts/capture-cte-transition.cjs <label>` captures t = 0 … 2 plus a rewind frame at 1440 × 900 and 390 × 844 into `artifacts/code-to-experience-transition/<label>/` (git-ignored). Rewound t = 0 matches the first t = 0 frame apart from sub-pixel resampling.
 
-### Session results (2026-11-17)
+### Results (2026-11-17)
 
 - Focused spec, all projects: 17 passed, 2 skipped (transition geometry is asserted at desktop only), 2 failed (the starter rail test at tablet/mobile; see below).
 - Full `playwright test`: 128 passed, 2 skipped, 2 failed (the same two). Run on port 3110 because port 3100 was already held by a separately started `next start`.

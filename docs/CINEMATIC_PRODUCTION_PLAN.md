@@ -1,7 +1,7 @@
 # Engineering Observatory — cinematic production plan
 
 Milestone 0 (audit) and Milestone 1 (opening proof of concept) for `/code-to-experience`.
-Branch `feature/scroll-code-cinema`. The rollback point is commit `fcd903e`; `/`, `/luminous-world` and `/observatory-v2` are not touched.
+Branch `feature/scroll-code-cinema`. The rollback point is commit `2729188`; `/`, `/luminous-world` and `/observatory-v2` are not touched.
 
 ## 1. Audit
 
@@ -201,7 +201,7 @@ node Scripts/encode-cinematic.cjs pipeline 68
 
 ## 11. Milestone 3 — cinematic quality gate (photo → screen → dive → build facility)
 
-Branch `feature/scroll-code-cinema` (HEAD `fcd903e`, uncommitted). The previous session's unfinished work was backed up first to `artifacts/inherited-2026-11-19T0310Z/` (patch, file copies, the previously published frames). The previous Blender corridor scene is kept as `blender/scripts/archive/pipeline_scene_corridor_v2.py`.
+Branch `feature/scroll-code-cinema` (HEAD `2729188`, uncommitted). Earlier unfinished work was backed up first to `artifacts/inherited-2026-11-19T0310Z/` (patch, file copies, the previously published frames). The previous Blender corridor scene is kept as `blender/scripts/archive/pipeline_scene_corridor_v2.py`.
 
 **What changed, against the review**
 

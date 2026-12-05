@@ -6,4 +6,6 @@ test-results/
 playwright-report/
 docs/
 .claude/
+AGENTS.md
+CLAUDE.md
 npm-audit-report.json
