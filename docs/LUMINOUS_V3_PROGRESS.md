@@ -100,7 +100,7 @@ Only changes that do not need a rendered page were made in this pass.
 | Screenshots, FPS measurement | Not captured |
 
 ### Still required to close Milestone 2
-1. Free memory with a genuine reboot (confirm that `LastBootUpTime` changes), or run the work in a cloud session.
+1. Free memory with a genuine reboot (confirm that `LastBootUpTime` changes), or run the work on a machine with more memory.
 2. Run lint, build and the V3 suite; fix whatever the new tests expose.
 3. Capture desktop (1440×900) and mobile (390×844) screenshots at progress 0, 1/24 and 1/12, plus one with reduced motion. Review them against the reference, then refine framing, exposure, dome, arm and cube.
 4. Measure FPS and frame times, and record the hardware and browser.

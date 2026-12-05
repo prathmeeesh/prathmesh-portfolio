@@ -1,6 +1,6 @@
 # Engineering Observatory V2 — implementation record
 
-Date: 17 November 2026. Local release candidate; no commit, push, merge or deployment authorised by this task.
+Date: 17 November 2026. Local release candidate at the time of writing; publication required separate approval.
 
 ## Audit and preservation
 
@@ -94,6 +94,4 @@ Preview routes are excluded from the sitemap and marked noindex. They retain old
 
 ## Release boundary
 
-V2 replaces the homepage only in this local worktree. Existing production is not affected until an explicitly approved publication. The current branch already contains earlier uncommitted package changes; those were preserved, not re-created or attributed to this task. The local snapshot is ignored and must not be committed. Next.js generated a root `AGENTS.md` on the first dev-server launch; it is a tool-generated instruction file, not user content.
-
-See `V2_VERIFICATION.md` for executed checks, screenshots, limitations and the release review status.
+V2 was prepared as a local homepage replacement. Production was not affected until an explicitly approved publication.

@@ -56,5 +56,18 @@ next-env.d.ts
 /.claude/
 /npm-audit-report.json
 
+# Tool-generated agent instruction files (next dev re-creates AGENTS.md locally)
+/AGENTS.md
+/CLAUDE.md
+
+# Private working notes, kept locally and never published
+/docs/CONTENT_REVIEW.md
+/docs/CURRENT_STATE.md
+/docs/DEPLOYMENT_GUIDE.md
+/docs/EO_PROD_03_VERIFICATION.md
+/docs/PROJECT_REGISTER.md
+/docs/RELEASE_READINESS.md
+/docs/VERIFICATION.md
+
 # Local recovery copies awaiting the owner's approval (never part of the site or a commit)
 /_to_delete/
